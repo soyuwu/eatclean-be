@@ -1,0 +1,31 @@
+# EATCLEAN Backend
+
+Docker Compose chạy hai service trên cùng máy. Service `api` chứa NestJS và bộ lập lịch. Service `db` chạy PostgreSQL 17 và lưu dữ liệu trong volume `postgres_data`. Đây là bộ khởi động với endpoint kiểm tra kết nối.
+
+## Chạy lần đầu
+
+Cài Docker Desktop (Windows) hoặc Docker Engine kèm Compose v2 (Linux). Mở terminal trong thư mục có `compose.yaml`.
+
+1. Sao chép `.env.example` thành `.env`. Trên PowerShell chạy `Copy-Item .env.example .env`. Trên Linux chạy `cp .env.example .env`.
+2. Mở `.env` và điền mật khẩu riêng vào `POSTGRES_PASSWORD` trước lần khởi tạo database đầu tiên.
+3. Chạy `docker compose up -d --build`. Kiểm tra trạng thái bằng `docker compose ps`.
+4. Mở http://localhost:3000/api/health. Khi NestJS truy vấn PostgreSQL thành công, API trả về HTTP 200 cùng `{"status":"ok","database":"up"}`. Nếu database mất kết nối, API trả HTTP 503.
+
+## Dùng với frontend
+
+Chạy FE bằng `npm run dev`. Đặt `VITE_API_BASE_URL=http://localhost:3000/api` trong `.env.local` của FE. Mặc định API cho phép origin `http://localhost:5173`. Nếu Vite dùng cổng khác, sửa `FRONTEND_ORIGIN` trong `.env` của BE và chạy lại `docker compose up -d`.
+
+## Trên EC2
+
+Giữ Nginx trên host và chuyển tiếp request `/api/...` đến `http://127.0.0.1:3000`, giữ nguyên đường dẫn. Đặt `FRONTEND_ORIGIN` thành origin HTTPS thực tế của frontend. Khi build FE, dùng URL HTTPS của API cho `VITE_API_BASE_URL`. Hai container kết nối qua `db:5432`. Chỉ API được ánh xạ ra loopback của host.
+
+## Thao tác thường dùng
+
+| Việc cần làm | Lệnh |
+|---|---|
+| Xem log | `docker compose logs -f api db` |
+| Build và chạy lại sau khi sửa mã BE | `docker compose up -d --build` |
+| Dừng và giữ dữ liệu | `docker compose down` |
+| Mở PostgreSQL CLI | `docker compose exec db psql -U eatclean -d eatclean` |
+
+Tham số `-v` của `docker compose down -v` xóa volume dữ liệu. PostgreSQL dùng mật khẩu trong `.env` khi khởi tạo volume lần đầu.
