@@ -1,4 +1,4 @@
-name: eatclean-be
+﻿name: eatclean-be
 services:
   api:
     build: .
@@ -7,6 +7,8 @@ services:
     environment:
       NODE_ENV: production
       PORT: "3000"
+      TZ: Asia/Ho_Chi_Minh
+      ENABLE_PAYMENT_SIMULATION: ${ENABLE_PAYMENT_SIMULATION:-false}
       PGHOST: db
       PGPORT: "5432"
       PGDATABASE: eatclean
@@ -42,3 +44,4 @@ services:
 
 volumes:
   postgres_data:
+

@@ -1,9 +1,9 @@
-import { Injectable, OnApplicationShutdown } from '@nestjs/common';
+﻿import { Injectable, OnApplicationShutdown } from '@nestjs/common';
 import { Pool } from 'pg';
 
 @Injectable()
 export class DatabaseService implements OnApplicationShutdown {
-  private readonly pool = new Pool({ connectionTimeoutMillis: 2000, statement_timeout: 2000 });
+  readonly pool = new Pool({ connectionTimeoutMillis: 2000, statement_timeout: 2000 });
 
   constructor() {
     this.pool.on('error', (error: Error) => console.error('Idle PostgreSQL connection', error.message));
@@ -17,3 +17,4 @@ export class DatabaseService implements OnApplicationShutdown {
     await this.pool.end();
   }
 }
+

@@ -1,10 +1,10 @@
-# EATCLEAN Backend
+﻿# EATCLEAN Backend
 
-Docker Compose chạy hai service trên cùng máy. Service `api` chứa NestJS và bộ lập lịch. Service `db` chạy PostgreSQL 17 và lưu dữ liệu trong volume `postgres_data`. Đây là bộ khởi động với endpoint kiểm tra kết nối.
+Docker Compose chạy hai service trên cùng máy. Service `api` chứa NestJS và bộ lập lịch. Service `db` chạy PostgreSQL 17 và lưu dữ liệu trong volume `postgres_data`. API phục vụ danh mục, tài khoản, khảo sát TDEE, đơn hàng và hỗ trợ khách hàng.
 
 ## Chạy lần đầu
 
-Cài Docker Desktop (Windows) hoặc Docker Engine kèm Compose v2 (Linux). Mở terminal trong thư mục có `compose.yaml`.
+Cài Docker Desktop (Windows) hoặc Docker Engine kèm Compose v2 (Linux). Mở terminal trong thư mục có `docker-compose.yaml`.
 
 1. Sao chép `.env.example` thành `.env`. Trên PowerShell chạy `Copy-Item .env.example .env`. Trên Linux chạy `cp .env.example .env`.
 2. Mở `.env` và điền mật khẩu riêng vào `POSTGRES_PASSWORD` trước lần khởi tạo database đầu tiên.
@@ -13,7 +13,7 @@ Cài Docker Desktop (Windows) hoặc Docker Engine kèm Compose v2 (Linux). Mở
 
 ## Dùng với frontend
 
-Chạy FE bằng `npm run dev`. Đặt `VITE_API_BASE_URL=http://localhost:3000/api` trong `.env.local` của FE. Mặc định API cho phép origin `http://localhost:5173`. Nếu Vite dùng cổng khác, sửa `FRONTEND_ORIGIN` trong `.env` của BE và chạy lại `docker compose up -d`.
+Chạy FE bằng `npm run dev`. Đặt `VITE_USE_MOCK=false` và `VITE_API_BASE_URL=http://localhost:3000/api` trong `.env.local` của FE. Mặc định API cho phép origin `http://localhost:5173`. Nếu Vite dùng cổng khác, sửa `FRONTEND_ORIGIN` trong `.env` của BE và chạy lại `docker compose up -d`.
 
 ## Trên EC2
 
@@ -29,3 +29,6 @@ Giữ Nginx trên host và chuyển tiếp request `/api/...` đến `http://127
 | Mở PostgreSQL CLI | `docker compose exec db psql -U eatclean -d eatclean` |
 
 Tham số `-v` của `docker compose down -v` xóa volume dữ liệu. PostgreSQL dùng mật khẩu trong `.env` khi khởi tạo volume lần đầu.
+
+Đăng ký tài khoản khách hàng từ FE để thử luồng đặt đơn. Backend tính giá theo danh mục, lưu phiên, hồ sơ và đơn hàng trong PostgreSQL. Để kiểm thử xác nhận thanh toán trên máy phát triển, đặt `ENABLE_PAYMENT_SIMULATION=true` trong `.env` của BE rồi chạy lại Compose. Tích hợp PayOS thực tế, khôi phục mật khẩu qua email và API quản trị còn thiếu.
+
