@@ -25,3 +25,39 @@ test('optional session reads return guest data while storage failures propagate'
   assert.equal(await accounts.readOptional('wrong-format', () => 'private', 'guest'), 'guest')
   await assert.rejects(accounts.readOptional('Bearer opaque', () => 'private', 'guest'), /storage unavailable/)
 })
+
+test('password reset sends a fragment token, stores its digest and removes it if delivery fails', async t => {
+  const {createHash} = require('node:crypto')
+  const mail = require('nodemailer')
+  const {PasswordService} = require('../dist/auth/password.service')
+  const config = {SMTP_HOST:'mail.example.test', MAIL_FROM:'reset@example.test', PUBLIC_API_URL:'https://example.test/api'}
+  const saved = Object.fromEntries(Object.keys(config).map(key=>[key,process.env[key]]))
+  Object.assign(process.env, config)
+  t.after(() => {
+    for (const [key,value] of Object.entries(saved)) {
+      if (value === undefined) delete process.env[key]
+      else process.env[key] = value
+    }
+  })
+  let issued, discarded, message, fail = false
+  t.mock.method(mail, 'createTransport', () => ({sendMail: async input => {
+    message = input
+    if (fail) throw new Error('test transport unavailable')
+  }}))
+  const service = new PasswordService({
+    issue:async (email,digest) => {issued = digest; return {rowCount:email==='customer@example.test'?1:0}},
+    discard:async digest => {discarded = digest},
+  })
+  const result = await service.request(' Customer@example.test ')
+  assert.equal(result.email, 'customer@example.test')
+  const token = message.text.match(/https:\/\/example\.test\/api\/auth\/reset-password#([0-9a-f]{64})$/)?.[1]
+  assert.ok(token)
+  assert.equal(createHash('sha256').update(token).digest('hex'), issued)
+  message = undefined
+  const unknown = await service.request('unknown@example.test')
+  assert.equal(unknown.message, result.message)
+  assert.equal(message, undefined)
+  fail = true
+  await assert.rejects(service.request('customer@example.test'), error=>error.getStatus()===503)
+  assert.equal(discarded, issued)
+})

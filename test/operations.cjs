@@ -124,6 +124,7 @@ async function run() {
     await api(admin,'/admin/suppliers','POST',{name:'Test supplier'})
     const cutoff=await api(admin,'/admin/planning/cutoff','POST',{delivery_date:date})
     assert.equal(cutoff.plan.status,'LOCKED')
+    await api(user,'/orders','POST',{...order.order,delivery_dates:days.map(d=>d.delivery_date),items},409)
     assert.equal((await api(admin,'/admin/planning/cutoff','POST',{delivery_date:date})).idempotent_skipped,true)
     const inv=()=>api(warehouse,'/admin/procurement-inventory')
     const [po]=(await inv()).purchase_orders

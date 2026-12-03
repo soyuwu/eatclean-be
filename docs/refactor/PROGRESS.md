@@ -1,6 +1,6 @@
 # Refactor progress
 
-Branch `refactor/modular-architecture` starts at `origin/eatclean-be` (3a4f5c1). The supplied execution contract is the untracked lowercase `refactor-plan.md`. Its original content is preserved.
+Branch `refactor/modular-architecture` starts at `origin/eatclean-be` (3a4f5c1). The supplied execution contract was initially untracked as `refactor-plan.md`. The baseline checkpoint preserved it and subsequent implementation notes record two boundary adjustments.
 
 | Phase | State | Evidence and remaining work |
 |---|---|---|
@@ -11,5 +11,4 @@ Branch `refactor/modular-architecture` starts at `origin/eatclean-be` (3a4f5c1).
 | 4. Validation | Complete | Installed class-validator and class-transformer for nested runtime DTO inspection and route-local ValidationPipe. Original domain checks retain error messages for scheduling, query dates, resource IDs, order ownership, survey/profile limits, and state transitions. Extra client fields and optional supplier contact fields remain accepted. Malformed nested rows now return 400. Build passed, 87 routes matched and 134 HTTP checks passed. |
 | 5. Persistence | Complete | SQL is confined to account, operations, session and password-reset repositories plus DatabaseService. Transaction helper releases every client. Cutoff reads and writes use one client. Build passed, 87 contracts matched, 143 HTTP checks passed. Integration assertions cover cross-row rollback after an actual SQL write, failed FEFO rollback, concurrent account and operations updates, and pool release. Future normalization is documented separately. |
 | 6. Documentation | Complete | Feature directories own inventory, fulfillment, dashboard and health. Cleaned imports/unused parameters, formatted extracted workflows and documented module ownership, lifecycle and lock order in docs/ARCHITECTURE.md. Documented 82 call sites in 13 frontend adapters from local ref 95ac6a2. Updated README and test scripts. Build, strict unused-symbol check, 3 unit tests, 87 route checks and 143 HTTP checks passed. |
-| 7. Final regression | Pending | Clean build, Compose, complete suite, contract diff and final report. |
-
+| 7. Final regression | Complete | Clean install and TypeScript build passed. Both Compose services became healthy. The original suite passed 102 HTTP checks on the final image, the expanded suite passed 144, and 4 unit tests passed. All 87 route contracts and all 82 frontend call sites matched. The upgrade test confirmed unchanged schema and rows on startup and 129 equivalent HTTP responses. See FINAL_REPORT.md for commands and scope. |
