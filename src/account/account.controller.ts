@@ -1,13 +1,25 @@
-import { Body,Controller,Delete,Get,Headers,HttpCode,Param,Patch,Post,Put,Res } from '@nestjs/common'
+import {
+  Body,
+  Controller,
+  Delete,
+  Get,
+  Headers,
+  HttpCode,
+  Param,
+  Patch,
+  Post,
+  Put,
+  Res,
+} from '@nestjs/common'
 import { AccountProfileService } from './account-profile.service'
-import type { AddressUpsertRequest,UpdateCustomerProfileRequest,UpdateUserProfileRequest } from './types'
+import type { AddressUpsertRequest, UpdateCustomerProfileRequest, UpdateUserProfileRequest } from './types'
 
 @Controller()
 export class AccountController {
   constructor(private readonly service: AccountProfileService) {}
 
   @Get('account/overview')
-  async overview(@Headers('authorization') header: string, @Res() response: {json(value: unknown): void}) {
+  async overview(@Headers('authorization') header: string, @Res() response: { json(value: unknown): void }) {
     response.json(await this.service.overview(header))
   }
 

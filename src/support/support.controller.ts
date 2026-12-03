@@ -1,6 +1,6 @@
-import { Body,Controller,Get,Headers,Param,Post,Put } from '@nestjs/common'
+import { Body, Controller, Get, Headers, Param, Post, Put } from '@nestjs/common'
 import { SupportService } from './support.service'
-import type { CreateConsultationRequest,SubmitComplaintRequest,SubmitRefundAccountRequest } from './types'
+import type { CreateConsultationRequest, SubmitComplaintRequest, SubmitRefundAccountRequest } from './types'
 
 @Controller()
 export class SupportController {
@@ -32,7 +32,11 @@ export class SupportController {
   }
 
   @Put('support-cases/:id/refund-account')
-  updateBank(@Headers('authorization') h: string, @Param('id') id: string, @Body() b: SubmitRefundAccountRequest) {
+  updateBank(
+    @Headers('authorization') h: string,
+    @Param('id') id: string,
+    @Body() b: SubmitRefundAccountRequest,
+  ) {
     return this.service.updateBank(h, id, b)
   }
 }

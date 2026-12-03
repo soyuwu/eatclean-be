@@ -1,6 +1,12 @@
-import { Body,Controller,Get,HttpCode,Param,Patch,Post,Put } from '@nestjs/common'
-import { CurrentUser,Roles,type Principal } from '../auth/authorization'
-import type { CreateManualPoPayload,CreateSupplierPayload,DiscardLotPayload,IssueFefoPayload,ReceivePoPayload } from './inventory-types'
+import { Body, Controller, Get, HttpCode, Param, Patch, Post, Put } from '@nestjs/common'
+import { CurrentUser, Roles, type Principal } from '../auth/authorization'
+import type {
+  CreateManualPoPayload,
+  CreateSupplierPayload,
+  DiscardLotPayload,
+  IssueFefoPayload,
+  ReceivePoPayload,
+} from './inventory-types'
 import { InventoryService } from './inventory.service'
 
 @Controller('admin')
@@ -15,8 +21,8 @@ export class InventoryController {
 
   @Roles('ADMIN')
   @Post('purchase-orders')
-  createManualPurchaseOrder(@CurrentUser() principal: Principal, @Body() body: CreateManualPoPayload) {
-    return this.service.createManualPurchaseOrder(principal, body)
+  createManualPurchaseOrder(@Body() body: CreateManualPoPayload) {
+    return this.service.createManualPurchaseOrder(body)
   }
 
   @Roles('ADMIN')
@@ -27,19 +33,27 @@ export class InventoryController {
 
   @Roles('WAREHOUSE')
   @Post('purchase-orders/:id/send')
-  sendPurchaseOrderToSupplier(@CurrentUser() principal: Principal, @Param('id') id: string) {
-    return this.service.sendPurchaseOrderToSupplier(principal, id)
+  sendPurchaseOrderToSupplier(@Param('id') id: string) {
+    return this.service.sendPurchaseOrderToSupplier(id)
   }
 
   @Roles('WAREHOUSE')
   @Post('purchase-orders/:id/receive')
-  receivePurchaseOrderGoods(@CurrentUser() principal: Principal, @Param('id') id: string, @Body() body: ReceivePoPayload) {
+  receivePurchaseOrderGoods(
+    @CurrentUser() principal: Principal,
+    @Param('id') id: string,
+    @Body() body: ReceivePoPayload,
+  ) {
     return this.service.receivePurchaseOrderGoods(principal, id, body)
   }
 
   @Roles('ADMIN', 'WAREHOUSE')
   @Post('purchase-orders/:id/shortage')
-  resolvePoShortage(@CurrentUser() principal: Principal, @Param('id') id: string, @Body() body: {strategy:'EMERGENCY_PO'|'SHORTAGE_P6'}) {
+  resolvePoShortage(
+    @CurrentUser() principal: Principal,
+    @Param('id') id: string,
+    @Body() body: { strategy: 'EMERGENCY_PO' | 'SHORTAGE_P6' },
+  ) {
     return this.service.resolvePoShortage(principal, id, body)
   }
 
@@ -59,19 +73,19 @@ export class InventoryController {
 
   @Roles('ADMIN')
   @Post('suppliers')
-  createSupplier(@CurrentUser() principal: Principal, @Body() body: CreateSupplierPayload) {
-    return this.service.createSupplier(principal, body)
+  createSupplier(@Body() body: CreateSupplierPayload) {
+    return this.service.createSupplier(body)
   }
 
   @Roles('ADMIN')
   @Put('suppliers/:id')
-  editSupplier(@CurrentUser() principal: Principal, @Param('id') id: string, @Body() body: CreateSupplierPayload) {
-    return this.service.editSupplier(principal, id, body)
+  editSupplier(@Param('id') id: string, @Body() body: CreateSupplierPayload) {
+    return this.service.editSupplier(id, body)
   }
 
   @Roles('ADMIN')
   @Patch('suppliers/:id/toggle')
-  toggleSupplierActive(@CurrentUser() principal: Principal, @Param('id') id: string) {
-    return this.service.toggleSupplierActive(principal, id)
+  toggleSupplierActive(@Param('id') id: string) {
+    return this.service.toggleSupplierActive(id)
   }
 }

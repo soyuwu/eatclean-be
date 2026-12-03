@@ -4,12 +4,27 @@ Docker Compose chạy hai service trên cùng máy. Service `api` chứa NestJS 
 
 ## Chạy lần đầu
 
+Xem [kiến trúc và luồng xử lý](docs/ARCHITECTURE.md) và [danh sách API](docs/refactor/API_CONTRACT.md) để tìm module sở hữu từng chức năng.
+
 Cài Docker Desktop (Windows) hoặc Docker Engine kèm Compose v2 (Linux). Mở terminal trong thư mục có `docker-compose.yaml`.
 
 1. Sao chép `.env.example` thành `.env`. Trên PowerShell chạy `Copy-Item .env.example .env`. Trên Linux chạy `cp .env.example .env`.
 2. Mở `.env` và điền mật khẩu riêng vào `POSTGRES_PASSWORD` trước lần khởi tạo database đầu tiên.
 3. Chạy `docker compose up -d --build`. Kiểm tra trạng thái bằng `docker compose ps`.
 4. Mở http://localhost:3000/api/health. Khi NestJS truy vấn PostgreSQL thành công, API trả về HTTP 200 cùng `{"status":"ok","database":"up"}`. Nếu database mất kết nối, API trả HTTP 503.
+
+## Phát triển và kiểm thử backend
+
+Dùng Node 24 để khớp Dockerfile. Chạy `npm ci`, `npm run build`, `npm run test:unit` và `npm run test:contract` từ thư mục backend. Để chạy ngoài Docker, đặt các biến `PGHOST`, `PGPORT`, `PGDATABASE`, `PGUSER`, `PGPASSWORD` cho PostgreSQL phát triển rồi chạy `npm start`.
+
+Kiểm thử tích hợp có thể chạy trong project Compose riêng. Test tạo database ngẫu nhiên, khởi động Nest và xóa database kiểm thử khi kết thúc.
+
+```powershell
+docker compose -p eatclean-refactor-check build api
+docker compose -p eatclean-refactor-check up -d --wait db
+docker compose -p eatclean-refactor-check run --rm --no-deps -T -v ./test:/app/test:ro api node test/operations.cjs
+docker compose -p eatclean-refactor-check down
+```
 
 ## Dùng với frontend
 

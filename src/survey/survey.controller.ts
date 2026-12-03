@@ -1,4 +1,4 @@
-import { Body,Controller,Get,Headers,HttpCode,Post } from '@nestjs/common'
+import { Body, Controller, Get, Headers, HttpCode, Post } from '@nestjs/common'
 import { SurveyService } from './survey.service'
 import type { TdeeSurveyInput } from './types'
 

@@ -1,4 +1,4 @@
-import { Body,Controller,Get,Headers,Param,Patch,Post } from '@nestjs/common'
+import { Body, Controller, Get, Headers, Param, Patch, Post } from '@nestjs/common'
 import type { SubmitReviewRequest } from './detail'
 import { OrdersService } from './orders.service'
 import type { CreateOrderRequest } from './types'
@@ -28,7 +28,11 @@ export class OrdersController {
   }
 
   @Patch('orders/:code/delivery-schedule')
-  reschedule(@Headers('authorization') h: string, @Param('code') code: string, @Body('start_delivery_date') start: string) {
+  reschedule(
+    @Headers('authorization') h: string,
+    @Param('code') code: string,
+    @Body('start_delivery_date') start: string,
+  ) {
     return this.service.reschedule(h, code, start)
   }
 
@@ -48,7 +52,17 @@ export class OrdersController {
   }
 
   @Post('orders/:code/cancel')
-  cancel(@Headers('authorization') h: string, @Param('code') code: string, @Body() b: {reason?: string;refund_bank_bin?: string;refund_account_no?: string;refund_account_name?: string}) {
+  cancel(
+    @Headers('authorization') h: string,
+    @Param('code') code: string,
+    @Body()
+    b: {
+      reason?: string
+      refund_bank_bin?: string
+      refund_account_no?: string
+      refund_account_name?: string
+    },
+  ) {
     return this.service.cancel(h, code, b)
   }
 

@@ -1,5 +1,5 @@
-import { Body,Controller,Get,Post,Query } from '@nestjs/common'
-import { Roles } from './auth/authorization'
+import { Body, Controller, Get, Post, Query } from '@nestjs/common'
+import { Roles } from '../auth/authorization'
 import { DashboardService } from './dashboard.service'
 
 @Controller('admin')

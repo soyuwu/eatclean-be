@@ -1,5 +1,5 @@
 import { Type } from 'class-transformer'
-import { IsArray,IsNumber,IsObject,IsPositive,Matches,ValidateNested } from 'class-validator'
+import { IsArray, IsNumber, IsObject, IsPositive, Matches, ValidateNested } from 'class-validator'
 
 class RecipeLineDto {
   @Matches(/\S/) ingredient_name!: string
@@ -8,6 +8,9 @@ class RecipeLineDto {
 }
 
 export class RecipeDto {
-  @IsArray() @IsObject({each:true}) @ValidateNested({each:true}) @Type(() => RecipeLineDto)
+  @IsArray()
+  @IsObject({ each: true })
+  @ValidateNested({ each: true })
+  @Type(() => RecipeLineDto)
   recipe_items!: RecipeLineDto[]
 }

@@ -1,5 +1,15 @@
 import { Type } from 'class-transformer'
-import { ArrayMaxSize,ArrayMinSize,IsArray,IsInt,IsObject,Matches,Max,Min,ValidateNested } from 'class-validator'
+import {
+  ArrayMaxSize,
+  ArrayMinSize,
+  IsArray,
+  IsInt,
+  IsObject,
+  Matches,
+  Max,
+  Min,
+  ValidateNested,
+} from 'class-validator'
 
 export class OrderShippingDto {
   @Matches(/\S/) ship_to_name!: string
@@ -15,6 +25,9 @@ class OrderLineDto {
 }
 
 export class OrderLinesDto {
-  @IsArray() @IsObject({each:true}) @ValidateNested({each:true}) @Type(() => OrderLineDto)
+  @IsArray()
+  @IsObject({ each: true })
+  @ValidateNested({ each: true })
+  @Type(() => OrderLineDto)
   items!: OrderLineDto[]
 }

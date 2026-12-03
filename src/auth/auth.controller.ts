@@ -1,7 +1,17 @@
-import { BadRequestException,Body,Controller,Get,Headers,HttpCode,Post,Res,UnauthorizedException } from '@nestjs/common'
+import {
+  BadRequestException,
+  Body,
+  Controller,
+  Get,
+  Headers,
+  HttpCode,
+  Post,
+  Res,
+  UnauthorizedException,
+} from '@nestjs/common'
 import { requestPipe } from '../validation/request-validation'
 import { AuthService } from './auth.service'
-import { LoginDto,RegisterDto } from './credentials.dto'
+import { LoginDto, RegisterDto } from './credentials.dto'
 
 @Controller()
 export class AuthController {
@@ -18,7 +28,7 @@ export class AuthController {
   }
 
   @Get('auth/me')
-  async me(@Headers('authorization') header: string, @Res() response: {json(value: unknown): void}) {
+  async me(@Headers('authorization') header: string, @Res() response: { json(value: unknown): void }) {
     response.json(await this.service.me(header))
   }
 
@@ -27,5 +37,4 @@ export class AuthController {
   logout(@Headers('authorization') header: string) {
     return this.service.logout(header)
   }
-
 }

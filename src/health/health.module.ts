@@ -1,5 +1,5 @@
 import { Module } from '@nestjs/common'
-import { DatabaseModule } from './database.module'
+import { DatabaseModule } from '../database.module'
 import { HealthController } from './health.controller'
 
 @Module({

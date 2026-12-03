@@ -91,3 +91,92 @@ Source commit 3a4f5c1. Production adds /api globally. The adjacent frontend chec
 | PUT | /api/admin/users/:id | 200 | Param id string; Body  UserInput | UsersController |
 | PUT | /api/admin/weekly-menus/:id | 200 | Param id string; Body  actions.UpsertWeeklyMenuPayload | AdminCatalogController |
 | PUT | /api/support-cases/:id/refund-account | 200 | Param id string; Body  SubmitRefundAccountRequest | SupportController |
+
+## Frontend consumers
+
+The local frontend checkout is on main. Its locally available feature ref 95ac6a2 contains 13 API adapters. These 82 call sites list the client method expression, path and expected result. GET is the client default. The client sends JSON bodies, parses JSON responses and treats 204 as an empty response. Mock paths are separate. The health probe also calls /health relative to the configured API base.
+
+| Adapter | Method expression | Path expression | Response type |
+|---|---|---|---|
+| admin-catalog-system | 'GET' | '/admin/catalog-system' | AdminCatalogSystemData |
+| admin-catalog-system | 'PUT' | /admin/users/${payload.id} | AdminUserItem |
+| admin-catalog-system | 'POST' | '/admin/users' | AdminUserItem |
+| admin-catalog-system | 'PATCH' | /admin/users/${user_id} | void |
+| admin-catalog-system | payload.id ? 'PUT' : 'POST' | payload.id ? /admin/packages/${payload.id} : '/admin/packages' | AdminPackageItem |
+| admin-catalog-system | payload.id ? 'PUT' : 'POST' | payload.id ? /admin/add-ons/${payload.id} : '/admin/add-ons' | AdminAddOnItem |
+| admin-catalog-system | payload.id ? 'PUT' : 'POST' | payload.id ? /admin/dishes/${payload.id} : '/admin/dishes' | AdminDishItem |
+| admin-catalog-system | 'PUT' | /admin/dishes/${dish_id}/recipe | void |
+| admin-catalog-system | payload.id ? 'PUT' : 'POST' | payload.id ? /admin/weekly-menus/${payload.id} : '/admin/weekly-menus' | AdminWeeklyMenuItem |
+| admin-catalog-system | 'POST' | /admin/weekly-menus/${weekly_menu_id}/publish | void |
+| admin-catalog-system | 'PATCH' | /admin/system-settings/${setting_id} | SystemSettingItem |
+| admin-catalog-system | 'PATCH' | /admin/delivery-zones/${zone_id}/toggle | void |
+| admin-cskh-refund | 'GET' | '/admin/orders' | AdminOrderRecord[] |
+| admin-cskh-refund | 'POST' | /admin/orders/${encodeURIComponent(payload.order_id)}/cancel | AdminOrderRecord |
+| admin-cskh-refund | 'GET' | '/admin/support-cases' | AdminSupportCaseRecord[] |
+| admin-cskh-refund | 'PUT' | /admin/support-cases/${encodeURIComponent(payload.support_case_id)}/refund-account | AdminSupportCaseRecord |
+| admin-cskh-refund | 'POST' | /admin/support-cases/${encodeURIComponent(payload.support_case_id)}/resolve | AdminSupportCaseRecord |
+| admin-cskh-refund | 'GET' | '/admin/consultations' | ConsultationTicket[] |
+| admin-cskh-refund | 'POST' | /admin/consultations/${encodeURIComponent(ticket_id)}/reply | ConsultationTicket |
+| admin-cskh-refund | 'GET' | '/admin/refunds' | AdminRefundRecord[] |
+| admin-cskh-refund | 'POST' | /admin/refunds/${encodeURIComponent(refund_id)}/approve | AdminRefundRecord |
+| admin-cskh-refund | 'POST' | /admin/refunds/${encodeURIComponent(refund_id)}/retry | AdminRefundRecord |
+| admin-cskh-refund | 'POST' | /admin/refunds/${encodeURIComponent(payload.refund_id)}/reject | AdminRefundRecord |
+| admin-cskh-refund | 'POST' | /admin/refunds/${encodeURIComponent(refund_id)}/reconcile | AdminRefundRecord |
+| admin-dashboard | 'GET' | /admin/dashboard?delivery_date=${encodeURIComponent(delivery_date)} | AdminDashboardResponse |
+| admin-delivery-dispatch | 'GET' | /admin/delivery-dispatch?delivery_date=${encodeURIComponent(delivery_date)} | DeliveryDispatchResponse |
+| admin-delivery-dispatch | 'POST' | /admin/deliveries/${order_delivery_id}/retry-book | void |
+| admin-delivery-dispatch | 'POST' | '/webhooks/carrier/simulate' | { message: string } |
+| admin-planning-bom | 'GET' | /admin/planning?delivery_date=${encodeURIComponent(delivery_date)} | PlanningBomResponse |
+| admin-planning-bom | 'POST' | '/admin/planning/cutoff' | ManualCutoffResult |
+| admin-procurement-inventory | 'GET' | '/admin/procurement-inventory' | ProcurementInventoryData |
+| admin-procurement-inventory | 'POST' | /admin/purchase-orders/${po_id}/approve | PurchaseOrderDetail |
+| admin-procurement-inventory | 'POST' | /admin/purchase-orders/${po_id}/send | PurchaseOrderDetail |
+| admin-procurement-inventory | 'POST' | /admin/purchase-orders/${payload.purchase_order_id}/receive | PurchaseOrderDetail |
+| admin-procurement-inventory | 'POST' | /admin/purchase-orders/${po_id}/shortage | PurchaseOrderDetail |
+| admin-procurement-inventory | 'POST' | '/admin/inventory/issue-fefo' | void |
+| admin-procurement-inventory | 'POST' | '/admin/inventory/discard' | void |
+| admin-procurement-inventory | 'POST' | '/admin/purchase-orders' | PurchaseOrderDetail |
+| admin-procurement-inventory | payload.id ? 'PUT' : 'POST' | payload.id ? /admin/suppliers/${payload.id} : '/admin/suppliers' | Supplier |
+| admin-procurement-inventory | 'PATCH' | /admin/suppliers/${supplier_id}/toggle | { supplier: Supplier; is_paused: boolean } |
+| admin-production-packing | 'GET' | /admin/production-packing?delivery_date=${encodeURIComponent(delivery_date)} | ProductionPackingData |
+| admin-production-packing | 'POST' | /admin/production-batches/${payload.production_batch_id}/qc | { passed: boolean; message: string } |
+| admin-production-packing | 'POST' | /admin/production-batches/${batch_id}/portioned | void |
+| admin-production-packing | 'PATCH' | /admin/packings/${order_packing_id}/items/${item_id} | void |
+| admin-production-packing | 'POST' | /admin/packings/${payload.order_packing_id}/complete | void |
+| auth-account | 'GET' | '/auth/me' | AuthSession &#124; null |
+| auth-account | 'POST' | '/auth/login' | AuthSession |
+| auth-account | 'POST' | '/auth/register' | AuthSession |
+| auth-account | 'POST' | '/auth/forgot-password' | ForgotPasswordResponse |
+| auth-account | 'POST' | '/auth/logout' | void |
+| auth-account | 'GET' | '/delivery-zones' | DeliveryZone[] |
+| auth-account | 'GET' | '/account/overview' | AccountOverview |
+| auth-account | 'PATCH' | '/account/profile' | User |
+| auth-account | 'PUT' | '/account/customer-profile' | CustomerProfile |
+| auth-account | 'POST' | '/account/addresses' | CustomerAddress |
+| auth-account | 'PUT' | /account/addresses/${id} | CustomerAddress |
+| auth-account | 'PATCH' | /account/addresses/${id}/default | CustomerAddress[] |
+| auth-account | 'DELETE' | /account/addresses/${id} | void |
+| cart-checkout | 'GET' | '/add-on-products' | AddOnProduct[] |
+| cart-checkout | 'GET' | '/account/allergies' | string[] |
+| cart-checkout | 'GET' | /shipping/quote?delivery_zone_id=${encodeURIComponent(delivery_zone_id)} | { delivery_fee_per_day: number; total_delivery_fee: number } |
+| cart-checkout | 'POST' | '/orders' | CheckoutOrderRecord |
+| cart-checkout | 'GET' | /orders/${encodeURIComponent(orderCode)}/checkout | CheckoutOrderRecord |
+| cart-checkout | 'POST' | /payments/${encodeURIComponent(orderCode)}/simulate-paid | CheckoutOrderRecord |
+| cart-checkout | 'POST' | /payments/${encodeURIComponent(orderCode)}/expire | CheckoutOrderRecord |
+| cart-checkout | 'POST' | /orders/${encodeURIComponent(orderCode)}/payment-link | CheckoutOrderRecord |
+| customer-support | 'GET' | '/support-cases/me' | SupportCaseDetail[] |
+| customer-support | 'GET' | '/support-cases/eligible-deliveries' | ComplaintEligibleDelivery[] |
+| customer-support | 'POST' | '/support-cases/complaints' | SupportCaseDetail |
+| customer-support | 'PUT' | /support-cases/${encodeURIComponent(payload.support_case_id)}/refund-account | SupportCaseDetail |
+| customer-support | 'GET' | '/consultations/me' | ConsultationTicket[] |
+| customer-support | 'POST' | '/consultations' | ConsultationTicket |
+| meal-catalog | 'GET' | '/catalog' | MealCatalogResponse |
+| meal-catalog | 'GET' | '/packages?featured=true' | PackageDetail[] |
+| my-orders | 'POST' | /orders/${encodeURIComponent(orderCode)}/cancel | CustomerOrderDetail |
+| my-orders | 'GET' | '/orders/me' | CustomerOrderDetail[] |
+| my-orders | 'GET' | /orders/${encodeURIComponent(orderCode)} | CustomerOrderDetail |
+| my-orders | 'PATCH' | /orders/${encodeURIComponent(payload.order_code)}/delivery-schedule | CustomerOrderDetail |
+| my-orders | 'POST' | '/reviews' | Review |
+| tdee-survey | 'GET' | '/tdee/bootstrap' | TdeeBootstrapResponse |
+| tdee-survey | 'POST' | '/tdee/calculate' | TdeeCalculationResult |
+| tdee-survey | 'POST' | '/tdee/reset' | void |
