@@ -3,23 +3,13 @@ import { randomUUID } from 'node:crypto'
 import { CatalogService } from '../catalog/catalog.service'
 import { AccountService } from './account.service'
 import { profileFields } from './profile-fields'
-import type { AddressUpsertRequest,LoginRequest,RegisterRequest,UpdateCustomerProfileRequest,UpdateUserProfileRequest } from './types'
+import type { AddressUpsertRequest,UpdateCustomerProfileRequest,UpdateUserProfileRequest } from './types'
 
 
 
 @Injectable()
 export class AccountProfileService {
   constructor(private readonly accounts: AccountService, private readonly catalogService: CatalogService) {}
-
-  register(body: RegisterRequest) { return this.accounts.register(body) }
-
-  login(body: LoginRequest) { return this.accounts.login(body) }
-
-  async me(header: string) {
-    return this.accounts.readOptional(header, ({user,role}) => ({user,role,access_token:header.slice(7)}), null)
-  }
-
-  logout(header: string) { return this.accounts.logout(header) }
 
   async overview(header: string) {
     const overview = await this.accounts.readOptional(header, ({user,role,customer_profile,addresses}) => ({user,role,customer_profile,addresses}), null)

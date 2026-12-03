@@ -1,4 +1,5 @@
-import { Body,Controller,Get,Headers,HttpCode,Param,Patch,Post,Put } from '@nestjs/common'
+import { Body,Controller,Get,HttpCode,Param,Patch,Post,Put } from '@nestjs/common'
+import { Roles } from '../auth/authorization'
 import { AdminCatalogService } from './admin-catalog.service'
 import * as actions from './catalog-actions'
 import type { RecipeItemRow } from './catalog-types'
@@ -7,71 +8,84 @@ import type { RecipeItemRow } from './catalog-types'
 export class AdminCatalogController {
   constructor(private readonly service: AdminCatalogService) {}
 
+  @Roles('ADMIN')
   @Get('catalog-system')
-  list(@Headers('authorization') h:string) {
-    return this.service.list(h)
+  list() {
+    return this.service.list()
   }
 
+  @Roles('ADMIN')
   @Post('packages')
-  postAdminPackage(@Headers('authorization') h:string, @Body() b:actions.UpsertAdminPackagePayload) {
-    return this.service.postAdminPackage(h, b)
+  postAdminPackage(@Body() b:actions.UpsertAdminPackagePayload) {
+    return this.service.postAdminPackage(b)
   }
 
+  @Roles('ADMIN')
   @Put('packages/:id')
-  putAdminPackage(@Headers('authorization') h:string, @Param('id') id:string, @Body() b:actions.UpsertAdminPackagePayload) {
-    return this.service.putAdminPackage(h, id, b)
+  putAdminPackage(@Param('id') id:string, @Body() b:actions.UpsertAdminPackagePayload) {
+    return this.service.putAdminPackage(id, b)
   }
 
+  @Roles('ADMIN')
   @Post('add-ons')
-  postAdminAddOn(@Headers('authorization') h:string, @Body() b:actions.UpsertAdminAddOnPayload) {
-    return this.service.postAdminAddOn(h, b)
+  postAdminAddOn(@Body() b:actions.UpsertAdminAddOnPayload) {
+    return this.service.postAdminAddOn(b)
   }
 
+  @Roles('ADMIN')
   @Put('add-ons/:id')
-  putAdminAddOn(@Headers('authorization') h:string, @Param('id') id:string, @Body() b:actions.UpsertAdminAddOnPayload) {
-    return this.service.putAdminAddOn(h, id, b)
+  putAdminAddOn(@Param('id') id:string, @Body() b:actions.UpsertAdminAddOnPayload) {
+    return this.service.putAdminAddOn(id, b)
   }
 
+  @Roles('ADMIN')
   @Post('dishes')
-  postAdminDish(@Headers('authorization') h:string, @Body() b:actions.UpsertAdminDishPayload) {
-    return this.service.postAdminDish(h, b)
+  postAdminDish(@Body() b:actions.UpsertAdminDishPayload) {
+    return this.service.postAdminDish(b)
   }
 
+  @Roles('ADMIN')
   @Put('dishes/:id')
-  putAdminDish(@Headers('authorization') h:string, @Param('id') id:string, @Body() b:actions.UpsertAdminDishPayload) {
-    return this.service.putAdminDish(h, id, b)
+  putAdminDish(@Param('id') id:string, @Body() b:actions.UpsertAdminDishPayload) {
+    return this.service.putAdminDish(id, b)
   }
 
+  @Roles('ADMIN')
   @Post('weekly-menus')
-  postWeeklyMenu(@Headers('authorization') h:string, @Body() b:actions.UpsertWeeklyMenuPayload) {
-    return this.service.postWeeklyMenu(h, b)
+  postWeeklyMenu(@Body() b:actions.UpsertWeeklyMenuPayload) {
+    return this.service.postWeeklyMenu(b)
   }
 
+  @Roles('ADMIN')
   @Put('weekly-menus/:id')
-  putWeeklyMenu(@Headers('authorization') h:string, @Param('id') id:string, @Body() b:actions.UpsertWeeklyMenuPayload) {
-    return this.service.putWeeklyMenu(h, id, b)
+  putWeeklyMenu(@Param('id') id:string, @Body() b:actions.UpsertWeeklyMenuPayload) {
+    return this.service.putWeeklyMenu(id, b)
   }
 
+  @Roles('ADMIN')
   @Put('dishes/:id/recipe')
   @HttpCode(204)
-  recipe(@Headers('authorization') h:string, @Param('id') id:string, @Body('recipe_items') lines:RecipeItemRow[]) {
-    return this.service.recipe(h, id, lines)
+  recipe(@Param('id') id:string, @Body('recipe_items') lines:RecipeItemRow[]) {
+    return this.service.recipe(id, lines)
   }
 
+  @Roles('ADMIN')
   @Post('weekly-menus/:id/publish')
   @HttpCode(204)
-  publish(@Headers('authorization') h:string, @Param('id') id:string) {
-    return this.service.publish(h, id)
+  publish(@Param('id') id:string) {
+    return this.service.publish(id)
   }
 
+  @Roles('ADMIN')
   @Patch('delivery-zones/:id/toggle')
   @HttpCode(204)
-  zone(@Headers('authorization') h:string, @Param('id') id:string) {
-    return this.service.zone(h, id)
+  zone(@Param('id') id:string) {
+    return this.service.zone(id)
   }
 
+  @Roles('ADMIN')
   @Patch('system-settings/:id')
-  setting(@Headers('authorization') h:string, @Param('id') id:string, @Body('setting_value') value:string) {
-    return this.service.setting(h, id, value)
+  setting(@Param('id') id:string, @Body('setting_value') value:string) {
+    return this.service.setting(id, value)
   }
 }

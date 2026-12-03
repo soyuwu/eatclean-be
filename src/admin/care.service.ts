@@ -1,6 +1,7 @@
 import { BadRequestException,ConflictException,ForbiddenException,Injectable,NotFoundException } from '@nestjs/common'
 import { randomUUID } from 'node:crypto'
 import type { AccountState } from '../account/account.service'
+import type { Principal } from '../auth/authorization'
 import { addDays,parseIsoDate,toIsoDate } from '../catalog/schedule'
 import { OperationsService } from '../operations/operations.service'
 import type { CheckoutOrderRecord } from '../orders/types'
@@ -60,13 +61,12 @@ function newRefund(c:SupportCaseDetail,r:CheckoutOrderRecord){
 export class CareService {
   constructor(private readonly ops:OperationsService){}
 
-  private async accounts(h:string){
-    await this.ops.authorize(h,['ADMIN','CSKH'])
+  private async accounts(){
     return (await this.ops.db.pool.query<{state:AccountState}>("SELECT state FROM accounts WHERE state ?| array['orders','consultations','cases']")).rows.map(row=>row.state)
   }
 
-  private async change<T>(h:string,filter:object,action:(a:AccountState,actor:string)=>T){
-    const actor=await this.ops.authorize(h,['CSKH'])
+  private async change<T>(principal: Principal, filter:object,action:(a:AccountState,actor:string)=>T){
+    const actor = principal.id
     return this.ops.update(async (_,client)=>{
       const {rows}=await client.query<{state:AccountState}>('SELECT state FROM accounts WHERE state @> $1::jsonb FOR UPDATE',[JSON.stringify(filter)])
       if(!rows[0])throw new NotFoundException()
@@ -76,16 +76,16 @@ export class CareService {
     })
   }
 
-  async orders(h:string) {return (await this.accounts(h)).flatMap(a=>(a.orders??[]).map(orderView))}
+  async orders() {return (await this.accounts()).flatMap(a=>(a.orders??[]).map(orderView))}
 
-  async consultations(h:string) {return (await this.accounts(h)).flatMap(a=>a.consultations??[])}
+  async consultations() {return (await this.accounts()).flatMap(a=>a.consultations??[])}
 
-  async cases(h:string) {return (await this.accounts(h)).flatMap(a=>(a.cases??[]).map(c=>caseView(c,getCase(a,c.id).r)))}
+  async cases() {return (await this.accounts()).flatMap(a=>(a.cases??[]).map(c=>caseView(c,getCase(a,c.id).r)))}
 
-  async refunds(h:string) {return (await this.accounts(h)).flatMap(a=>(a.cases??[]).flatMap(c=>c.refunds.map(f=>refundView(f,c,getCase(a,c.id).r,a))))}
+  async refunds() {return (await this.accounts()).flatMap(a=>(a.cases??[]).flatMap(c=>c.refunds.map(f=>refundView(f,c,getCase(a,c.id).r,a))))}
 
-  reply(h:string, id:string, reply:string) {
-    return this.change(h,{consultations:[{id}]},a=>{
+  reply(principal: Principal, id:string, reply:string) {
+    return this.change(principal,{consultations:[{id}]},a=>{
       if(typeof reply!=='string'||!reply.trim())throw new BadRequestException()
       const t=a.consultations!.find(t=>t.id===id)!
       t.status='ANSWERED';t.reply=reply.trim();t.replied_at=new Date().toISOString()
@@ -93,8 +93,8 @@ export class CareService {
     })
   }
 
-  cancel(h:string, id:string, b:Bank&{reason:string}) {
-    return this.change(h,{orders:[{order:{id}}]},(a,actor)=>{
+  cancel(principal: Principal, id:string, b:Bank&{reason:string}) {
+    return this.change(principal,{orders:[{order:{id}}]},(a,actor)=>{
       const r=a.orders!.find(r=>r.order.id===id)!
       if(r.order.status==='CANCELLED')return orderView(r)
       if(!orderView(r).can_cancel_order)throw new ConflictException('Cannot cancel order')
@@ -112,16 +112,16 @@ export class CareService {
     })
   }
 
-  bank(h:string, id:string, b:Bank) {
-    return this.change(h,{cases:[{id}]},a=>{
+  bank(principal: Principal, id:string, b:Bank) {
+    return this.change(principal,{cases:[{id}]},a=>{
       const {c,r}=getCase(a,id)
       if(c.refunds.some(f=>['PROCESSING','SUCCEEDED'].includes(f.status)))throw new ConflictException()
       applyBank(c,b);return caseView(c,r)
     })
   }
 
-  resolve(h:string, id:string, b:Bank&{decision:string;delivery_failed_reason?:'CARRIER_FAULT'|'KITCHEN_FAULT'|'CUSTOMER_ABSENT'}) {
-    return this.change(h,{cases:[{id}]},(a,actor)=>{
+  resolve(principal: Principal, id:string, b:Bank&{decision:string;delivery_failed_reason?:'CARRIER_FAULT'|'KITCHEN_FAULT'|'CUSTOMER_ABSENT'}) {
+    return this.change(principal,{cases:[{id}]},(a,actor)=>{
       const {c,r}=getCase(a,id)
       if(c.status!=='OPEN'||c.refunds.some(f=>['PROCESSING','SUCCEEDED'].includes(f.status)))throw new ConflictException()
       if(!['ACCEPT_REFUND','RESOLVE_NO_REFUND','REJECT_COMPLAINT'].includes(b.decision))throw new BadRequestException()
@@ -142,8 +142,8 @@ export class CareService {
     })
   }
 
-  refund(h:string, id:string, action:string, reason?:string) {
-    return this.change(h,{cases:[{refunds:[{id}]}]},(a,actor)=>{
+  refund(principal: Principal, id:string, action:string, reason?:string) {
+    return this.change(principal,{cases:[{refunds:[{id}]}]},(a,actor)=>{
       const c=a.cases!.find(c=>c.refunds.some(f=>f.id===id))!,r=getCase(a,c.id).r,f=c.refunds.find(f=>f.id===id)!
       const now=new Date().toISOString()
       // Repeat calls return the recorded outcome without generating another payout reference.

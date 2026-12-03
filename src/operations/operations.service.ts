@@ -1,7 +1,5 @@
-import { ForbiddenException,Injectable,OnModuleInit } from '@nestjs/common'
+import { Injectable,OnModuleInit } from '@nestjs/common'
 import type { PoolClient } from 'pg'
-import { AccountService } from '../account/account.service'
-import type { RoleCode } from '../account/types'
 import type { AdminCatalogSystemData } from '../admin/catalog-types'
 import type { DispatchDeliveryRecord } from '../admin/dispatch-types'
 import type { ProcurementInventoryData } from '../admin/inventory-types'
@@ -26,7 +24,7 @@ export interface Operations {
 
 @Injectable()
 export class OperationsService implements OnModuleInit {
-  constructor(readonly db: DatabaseService, private readonly accounts: AccountService) {}
+  constructor(readonly db: DatabaseService) {}
   async onModuleInit() {
     await this.db.pool.query('CREATE TABLE IF NOT EXISTS operations (id integer PRIMARY KEY, data jsonb NOT NULL)')
     const initial: Operations = {inventory:{suppliers:[],purchase_orders:[],stock_movements:[],inventory_lots:[]},
@@ -34,12 +32,6 @@ export class OperationsService implements OnModuleInit {
     await this.db.pool.query('INSERT INTO operations VALUES (1,$1) ON CONFLICT DO NOTHING',[initial])
   }
 
-  async authorize(header: string, roles: RoleCode[]) {
-    return this.accounts.access(header, account => {
-      if (!roles.includes(account.role.code)) throw new ForbiddenException()
-      return account.user.id
-    })
-  }
 
   async read(): Promise<Operations> {
     return (await this.db.pool.query('SELECT data FROM operations WHERE id=1')).rows[0].data

@@ -2,6 +2,7 @@ import { BadRequestException,ConflictException,ForbiddenException,Injectable,Not
 import { randomUUID } from 'node:crypto'
 import type { PoolClient } from 'pg'
 import type { AccountState } from '../account/account.service'
+import type { Principal } from '../auth/authorization'
 import { addDays,toIsoDate } from '../catalog/schedule'
 import { Operations,OperationsService } from '../operations/operations.service'
 import type { DeliveryStatus } from '../orders/types'
@@ -50,14 +51,12 @@ async function syncDelivery(client:PoolClient,id:string,status:DeliveryStatus, m
 export class FulfillmentService {
   constructor(private readonly ops:OperationsService){}
 
-  async production(h:string, date:string) {
-    await this.ops.authorize(h,['ADMIN','PACKER','KITCHEN'])
+  async production(date:string) {
     validDate(date)
     return (await this.ops.read()).production[date]??{delivery_date:date,batches:[],packings:[],cold_storage_slots:[]}
   }
 
-  async qc(h:string, id:string, input:{core_temp_c:number;qc_note:string}) {
-    await this.ops.authorize(h,['KITCHEN'])
+  async qc(id:string, input:{core_temp_c:number;qc_note:string}) {
     if(!Number.isFinite(input.core_temp_c)||typeof input.qc_note!=='string')throw new BadRequestException()
     return this.ops.update(s=>{
       const b=batch(s,id)
@@ -72,8 +71,7 @@ export class FulfillmentService {
     })
   }
 
-  async portion(h:string, id:string) {
-    await this.ops.authorize(h,['KITCHEN'])
+  async portion(id:string) {
     return this.ops.update(s=>{const b=batch(s,id)
       if(b.status==='PORTIONED')return
       if(b.status!=='QC_PASSED'||!b.expiry_date||b.expiry_date<b.delivery_date)throw new ConflictException()
@@ -81,8 +79,7 @@ export class FulfillmentService {
     })
   }
 
-  async check(h:string, id:string, item:string, mode:string) {
-    await this.ops.authorize(h,['PACKER'])
+  async check(id:string, item:string, mode:string) {
     if(!['CHECK','MISSING'].includes(mode))throw new BadRequestException()
     return this.ops.update(s=>{
       const {row}=packing(s,id)
@@ -94,8 +91,8 @@ export class FulfillmentService {
     })
   }
 
-  async complete(h:string, id:string, slotId:string) {
-    const actor=await this.ops.authorize(h,['PACKER'])
+  async complete(principal: Principal, id:string, slotId:string) {
+    const actor = principal.id
     return this.ops.update(async(s,client)=>{
       const {day,row}=packing(s,id)
       if(row.packed_at)return
@@ -118,14 +115,12 @@ export class FulfillmentService {
     })
   }
 
-  async dispatch(h:string, date:string) {
-    await this.ops.authorize(h,['ADMIN','CSKH','WAREHOUSE'])
+  async dispatch(date:string) {
     validDate(date)
     return {delivery_date:date,records:(await this.ops.read()).dispatch[date]??[]}
   }
 
-  async retry(h:string, id:string) {
-    await this.ops.authorize(h,['ADMIN','WAREHOUSE'])
+  async retry(id:string) {
     return this.ops.update(s=>{
       const {row}=packing(s,id)
       const rec=s.dispatch[row.delivery_date]?.find(r=>r.order_delivery_id===id)
@@ -141,8 +136,7 @@ export class FulfillmentService {
     })
   }
 
-  async event(h:string, b:{order_delivery_id:string;event:SimulatedWebhookEvent}) {
-    await this.ops.authorize(h,['ADMIN','WAREHOUSE'])
+  async event(b:{order_delivery_id:string;event:SimulatedWebhookEvent}) {
     if(process.env.ENABLE_CARRIER_SIMULATION!=='true')throw new ForbiddenException('Carrier simulation disabled')
     if(!['PICKED_UP','DELIVERED','FAILED','CANCELLED'].includes(b.event))throw new BadRequestException()
     return this.ops.update(async(s,client)=>{

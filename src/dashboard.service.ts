@@ -1,5 +1,4 @@
 import { BadRequestException,ForbiddenException,Injectable } from '@nestjs/common'
-import { AccountService } from './account/account.service'
 import { lockPlan,materialsFor } from './admin/planning'
 import type { PlanningBomResponse } from './admin/planning-types'
 import { CATALOG_PACKAGES } from './catalog/seed'
@@ -24,26 +23,19 @@ const stages = {
 
 @Injectable()
 export class DashboardService {
-  constructor(private readonly accounts: AccountService, private readonly db: DatabaseService, private readonly ops: OperationsService) {}
+  constructor(private readonly db: DatabaseService, private readonly ops: OperationsService) {}
 
-  async dashboard(header: string, date: string) {
-    await this.accounts.access(header, account => {
-      if (account.role.code !== 'ADMIN') throw new ForbiddenException()
-    })
+  async dashboard(date: string) {
     const result = await this.summary(date)
     result.kpi.plan_status = (await this.ops.read()).plans[date]?.plan.status ?? 'OPEN'
     return result
   }
 
-  async planning(header: string, date: string) {
-    await this.accounts.access(header, account => {
-      if (!['ADMIN', 'KITCHEN', 'WAREHOUSE'].includes(account.role.code)) throw new ForbiddenException()
-    })
+  async planning(date: string) {
     return this.planFor(date,await this.ops.read())
   }
 
-  async cutoff(header: string, date: string) {
-    await this.ops.authorize(header,['ADMIN'])
+  async cutoff(date: string) {
     if ([0,6].includes(new Date(date).getUTCDay())) throw new BadRequestException('Weekend delivery date')
     return this.ops.update(async (state,client) => {
       const result=await this.planFor(date,state)

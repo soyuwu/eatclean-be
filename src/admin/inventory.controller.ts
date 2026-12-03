@@ -1,4 +1,5 @@
-import { Body,Controller,Get,Headers,HttpCode,Param,Patch,Post,Put } from '@nestjs/common'
+import { Body,Controller,Get,HttpCode,Param,Patch,Post,Put } from '@nestjs/common'
+import { CurrentUser,Roles,type Principal } from '../auth/authorization'
 import type { CreateManualPoPayload,CreateSupplierPayload,DiscardLotPayload,IssueFefoPayload,ReceivePoPayload } from './inventory-types'
 import { InventoryService } from './inventory.service'
 
@@ -6,60 +7,71 @@ import { InventoryService } from './inventory.service'
 export class InventoryController {
   constructor(private readonly service: InventoryService) {}
 
+  @Roles('ADMIN', 'WAREHOUSE')
   @Get('procurement-inventory')
-  overview(@Headers('authorization') header: string) {
-    return this.service.overview(header)
+  overview() {
+    return this.service.overview()
   }
 
+  @Roles('ADMIN')
   @Post('purchase-orders')
-  createManualPurchaseOrder(@Headers('authorization') header: string, @Body() body: CreateManualPoPayload) {
-    return this.service.createManualPurchaseOrder(header, body)
+  createManualPurchaseOrder(@CurrentUser() principal: Principal, @Body() body: CreateManualPoPayload) {
+    return this.service.createManualPurchaseOrder(principal, body)
   }
 
+  @Roles('ADMIN')
   @Post('purchase-orders/:id/approve')
-  approvePurchaseOrder(@Headers('authorization') header: string, @Param('id') id: string) {
-    return this.service.approvePurchaseOrder(header, id)
+  approvePurchaseOrder(@CurrentUser() principal: Principal, @Param('id') id: string) {
+    return this.service.approvePurchaseOrder(principal, id)
   }
 
+  @Roles('WAREHOUSE')
   @Post('purchase-orders/:id/send')
-  sendPurchaseOrderToSupplier(@Headers('authorization') header: string, @Param('id') id: string) {
-    return this.service.sendPurchaseOrderToSupplier(header, id)
+  sendPurchaseOrderToSupplier(@CurrentUser() principal: Principal, @Param('id') id: string) {
+    return this.service.sendPurchaseOrderToSupplier(principal, id)
   }
 
+  @Roles('WAREHOUSE')
   @Post('purchase-orders/:id/receive')
-  receivePurchaseOrderGoods(@Headers('authorization') header: string, @Param('id') id: string, @Body() body: ReceivePoPayload) {
-    return this.service.receivePurchaseOrderGoods(header, id, body)
+  receivePurchaseOrderGoods(@CurrentUser() principal: Principal, @Param('id') id: string, @Body() body: ReceivePoPayload) {
+    return this.service.receivePurchaseOrderGoods(principal, id, body)
   }
 
+  @Roles('ADMIN', 'WAREHOUSE')
   @Post('purchase-orders/:id/shortage')
-  resolvePoShortage(@Headers('authorization') header: string, @Param('id') id: string, @Body() body: {strategy:'EMERGENCY_PO'|'SHORTAGE_P6'}) {
-    return this.service.resolvePoShortage(header, id, body)
+  resolvePoShortage(@CurrentUser() principal: Principal, @Param('id') id: string, @Body() body: {strategy:'EMERGENCY_PO'|'SHORTAGE_P6'}) {
+    return this.service.resolvePoShortage(principal, id, body)
   }
 
+  @Roles('WAREHOUSE')
   @Post('inventory/issue-fefo')
   @HttpCode(204)
-  issueFefoToKitchen(@Headers('authorization') header: string, @Body() body: IssueFefoPayload) {
-    return this.service.issueFefoToKitchen(header, body)
+  issueFefoToKitchen(@CurrentUser() principal: Principal, @Body() body: IssueFefoPayload) {
+    return this.service.issueFefoToKitchen(principal, body)
   }
 
+  @Roles('WAREHOUSE')
   @Post('inventory/discard')
   @HttpCode(204)
-  discardInventoryLot(@Headers('authorization') header: string, @Body() body: DiscardLotPayload) {
-    return this.service.discardInventoryLot(header, body)
+  discardInventoryLot(@CurrentUser() principal: Principal, @Body() body: DiscardLotPayload) {
+    return this.service.discardInventoryLot(principal, body)
   }
 
+  @Roles('ADMIN')
   @Post('suppliers')
-  createSupplier(@Headers('authorization') header: string, @Body() body: CreateSupplierPayload) {
-    return this.service.createSupplier(header, body)
+  createSupplier(@CurrentUser() principal: Principal, @Body() body: CreateSupplierPayload) {
+    return this.service.createSupplier(principal, body)
   }
 
+  @Roles('ADMIN')
   @Put('suppliers/:id')
-  editSupplier(@Headers('authorization') header: string, @Param('id') id: string, @Body() body: CreateSupplierPayload) {
-    return this.service.editSupplier(header, id, body)
+  editSupplier(@CurrentUser() principal: Principal, @Param('id') id: string, @Body() body: CreateSupplierPayload) {
+    return this.service.editSupplier(principal, id, body)
   }
 
+  @Roles('ADMIN')
   @Patch('suppliers/:id/toggle')
-  toggleSupplierActive(@Headers('authorization') header: string, @Param('id') id: string) {
-    return this.service.toggleSupplierActive(header, id)
+  toggleSupplierActive(@CurrentUser() principal: Principal, @Param('id') id: string) {
+    return this.service.toggleSupplierActive(principal, id)
   }
 }

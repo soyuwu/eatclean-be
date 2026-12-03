@@ -1,52 +1,62 @@
-import { Body,Controller,Get,Headers,Param,Post,Put } from '@nestjs/common'
+import { Body,Controller,Get,Param,Post,Put } from '@nestjs/common'
+import { CurrentUser,Roles,type Principal } from '../auth/authorization'
 import { CareService,type Bank } from './care.service'
 
 @Controller('admin')
 export class CareController {
   constructor(private readonly service: CareService) {}
 
+  @Roles('ADMIN', 'CSKH')
   @Get('orders')
-  orders(@Headers('authorization') h:string) {
-    return this.service.orders(h)
+  orders() {
+    return this.service.orders()
   }
 
+  @Roles('ADMIN', 'CSKH')
   @Get('consultations')
-  consultations(@Headers('authorization') h:string) {
-    return this.service.consultations(h)
+  consultations() {
+    return this.service.consultations()
   }
 
+  @Roles('ADMIN', 'CSKH')
   @Get('support-cases')
-  cases(@Headers('authorization') h:string) {
-    return this.service.cases(h)
+  cases() {
+    return this.service.cases()
   }
 
+  @Roles('ADMIN', 'CSKH')
   @Get('refunds')
-  refunds(@Headers('authorization') h:string) {
-    return this.service.refunds(h)
+  refunds() {
+    return this.service.refunds()
   }
 
+  @Roles('CSKH')
   @Post('consultations/:id/reply')
-  reply(@Headers('authorization') h:string, @Param('id') id:string, @Body('reply') reply:string) {
-    return this.service.reply(h, id, reply)
+  reply(@CurrentUser() principal: Principal, @Param('id') id:string, @Body('reply') reply:string) {
+    return this.service.reply(principal, id, reply)
   }
 
+  @Roles('CSKH')
   @Post('orders/:id/cancel')
-  cancel(@Headers('authorization') h:string, @Param('id') id:string, @Body() b:Bank&{reason:string}) {
-    return this.service.cancel(h, id, b)
+  cancel(@CurrentUser() principal: Principal, @Param('id') id:string, @Body() b:Bank&{reason:string}) {
+    return this.service.cancel(principal, id, b)
   }
 
+  @Roles('CSKH')
   @Put('support-cases/:id/refund-account')
-  bank(@Headers('authorization') h:string, @Param('id') id:string, @Body() b:Bank) {
-    return this.service.bank(h, id, b)
+  bank(@CurrentUser() principal: Principal, @Param('id') id:string, @Body() b:Bank) {
+    return this.service.bank(principal, id, b)
   }
 
+  @Roles('CSKH')
   @Post('support-cases/:id/resolve')
-  resolve(@Headers('authorization') h:string, @Param('id') id:string, @Body() b:Bank&{decision:string;delivery_failed_reason?:'CARRIER_FAULT'|'KITCHEN_FAULT'|'CUSTOMER_ABSENT'}) {
-    return this.service.resolve(h, id, b)
+  resolve(@CurrentUser() principal: Principal, @Param('id') id:string, @Body() b:Bank&{decision:string;delivery_failed_reason?:'CARRIER_FAULT'|'KITCHEN_FAULT'|'CUSTOMER_ABSENT'}) {
+    return this.service.resolve(principal, id, b)
   }
 
+  @Roles('CSKH')
   @Post('refunds/:id/:action')
-  refund(@Headers('authorization') h:string, @Param('id') id:string, @Param('action') action:string, @Body('reason') reason?:string) {
-    return this.service.refund(h, id, action, reason)
+  refund(@CurrentUser() principal: Principal, @Param('id') id:string, @Param('action') action:string, @Body('reason') reason?:string) {
+    return this.service.refund(principal, id, action, reason)
   }
 }

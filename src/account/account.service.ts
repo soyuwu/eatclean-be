@@ -1,15 +1,13 @@
-﻿import { BadRequestException,ConflictException,Injectable,OnModuleInit,UnauthorizedException } from '@nestjs/common'
-import { createHash,randomBytes,randomUUID,scrypt,timingSafeEqual } from 'node:crypto'
-import { promisify } from 'node:util'
+import { ConflictException,Injectable,OnModuleInit,UnauthorizedException } from '@nestjs/common'
 import { DatabaseService } from '../database.service'
 import type { Review } from '../orders/detail'
 import type { CheckoutOrderRecord } from '../orders/types'
 import type { ConsultationTicket,SupportCaseDetail } from '../support/types'
 import type { CustomerAllergy,TdeeCalculationResult } from '../survey/types'
-import type { AccountOverview,LoginRequest,RegisterRequest } from './types'
+import type { AccountOverview } from './types'
 
-const derive = promisify(scrypt)
-const digest = (token: string) => createHash('sha256').update(token).digest('hex')
+import { digest } from '../auth/credentials'
+
 export interface AccountState extends AccountOverview {
   consultations?: ConsultationTicket[]
   cases?: SupportCaseDetail[]
@@ -34,42 +32,6 @@ export class AccountService implements OnModuleInit {
       );
       CREATE TABLE IF NOT EXISTS password_resets(account_id uuid PRIMARY KEY REFERENCES accounts(id) ON DELETE CASCADE, token_hash text UNIQUE NOT NULL, expires_at timestamptz NOT NULL, issued_at timestamptz NOT NULL DEFAULT now());
     `)
-  }
-
-  async register(body: RegisterRequest) {
-    const email = body?.email?.trim().toLowerCase()
-    if (!email || !/^\S+@\S+\.\S+$/.test(email) || !body.full_name?.trim() || !body.phone?.trim()
-      || typeof body.password !== 'string' || body.password.length < 8 || body.password.length > 256)
-      throw new BadRequestException('Invalid registration')
-    const id = randomUUID()
-    const salt = randomBytes(16).toString('hex')
-    const key = await derive(body.password, salt, 64) as Buffer
-    const state: AccountState = {
-      user: { id, email, role_id: 'customer', full_name: body.full_name.trim(), phone: body.phone.trim(), status: 'ACTIVE' },
-      role: { id: 'customer', code: 'CUSTOMER', name: 'Khách hàng' },
-      customer_profile: { id: randomUUID(), user_id: id, birth_date: null, height_cm: null, weight_kg: null, gender: null, activity_level: null, goal: null },
-      addresses: [], allergies: [], survey: null,
-    }
-    const token = randomBytes(32).toString('hex')
-    const result = await this.db.pool.query(`WITH added AS (
-      INSERT INTO accounts VALUES ($1,$2,$3,$4) ON CONFLICT(email) DO NOTHING RETURNING id
-    ) INSERT INTO sessions(token_hash,account_id) SELECT $5,id FROM added`,
-      [id, email, salt + ':' + key.toString('hex'), state, digest(token)])
-    if (!result.rowCount) throw new ConflictException('Email already registered')
-    return { access_token: token, user: state.user, role: state.role }
-  }
-
-  async login(body: LoginRequest) {
-    if (typeof body?.email !== 'string' || typeof body.password !== 'string' || body.password.length > 256)
-      throw new UnauthorizedException()
-    const { rows } = await this.db.pool.query('SELECT password_hash,state FROM accounts WHERE email=$1', [body.email.trim().toLowerCase()])
-    const [salt, hash] = (rows[0]?.password_hash ?? 'missing:' + '0'.repeat(128)).split(':')
-    const key = await derive(body.password, salt, 64) as Buffer
-    if (!timingSafeEqual(key, Buffer.from(hash, 'hex')) || rows[0]?.state.user.status !== 'ACTIVE') throw new UnauthorizedException()
-    const { user, role } = rows[0].state
-    const token = randomBytes(32).toString('hex')
-    await this.db.pool.query('INSERT INTO sessions(token_hash,account_id) VALUES($1,$2)', [digest(token), user.id])
-    return { user, role, access_token: token }
   }
 
   async readOptional<T, G>(header: string | undefined, read: (state: AccountState) => T, guest: G): Promise<T | G> {
@@ -106,10 +68,4 @@ export class AccountService implements OnModuleInit {
     } finally { client.release() }
   }
 
-  async logout(header?: string) {
-    if (header?.startsWith('Bearer ')) await this.db.pool.query('DELETE FROM sessions WHERE token_hash=$1', [digest(header.slice(7))])
-  }
 }
-
-
-
