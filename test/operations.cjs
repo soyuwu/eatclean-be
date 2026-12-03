@@ -34,6 +34,26 @@ async function run() {
       roles[role]=session.access_token
     }
     const {CUSTOMER:user,ADMIN:admin,WAREHOUSE:warehouse,KITCHEN:kitchen,PACKER:packer,CSKH:care}=roles
+    assert.deepEqual(await api('', '/health'), {status:'ok', database:'up'})
+    assert.equal(await api('', '/auth/me'), null)
+    assert.equal(await api('invalid', '/account/overview'), null)
+    assert.deepEqual(await api('invalid', '/account/allergies'), [])
+    await api('', '/orders/me', 'GET', undefined, 401)
+    await api('invalid', '/orders/me', 'GET', undefined, 401)
+    const credentials = {email:'session@example.test', full_name:'Session', phone:'0900000000', password:randomUUID()}
+    const session = await api('', '/auth/register', 'POST', credentials)
+    assert.match(session.access_token, /^[0-9a-f]{64}$/)
+    const pool = app.get(DatabaseService).pool
+    await pool.query("UPDATE sessions SET expires_at=now()-interval '1 second' WHERE account_id=$1", [session.user.id])
+    await api(session.access_token, '/orders/me', 'GET', undefined, 401)
+    const login = await api('', '/auth/login', 'POST', credentials)
+    assert.equal((await api(login.access_token, '/auth/me')).user.id, session.user.id)
+    await api(login.access_token, '/auth/logout', 'POST', undefined, 204)
+    await api(login.access_token, '/orders/me', 'GET', undefined, 401)
+    const locked = await api('', '/auth/login', 'POST', credentials)
+    await pool.query("UPDATE accounts SET state=jsonb_set(state,'{user,status}','\"LOCKED\"') WHERE id=$1", [session.user.id])
+    await api(locked.access_token, '/orders/me', 'GET', undefined, 401)
+    await api('', '/auth/login', 'POST', credentials, 401)
     const catalog=await api('', '/catalog')
     const pkg=catalog.packages[0], dish=catalog.weekly_menus[0].days[0].items[0].dish
     const days=buildFiveDaySchedule(toIsoDate(getMinSelectableDeliveryDate()),catalog.weekly_menus)
@@ -46,6 +66,7 @@ async function run() {
     const items=days.flatMap(d=>pkg.meal_slots.flatMap(s=>Array.from({length:s.dish_count},(_,i)=>({day_sequence:d.day_sequence,meal_slot:s.meal_slot,slot_index:i+1,item_type:'DISH',dish_id:dish.id,quantity:1}))))
     const order=await api(user,'/orders','POST',{package_id:pkg.id,delivery_zone_id:catalog.delivery_zones[0].id,ship_to_name:'Test',ship_to_address:'Test',ship_to_phone:'0900000000',custom_count:0,delivery_dates:days.map(d=>d.delivery_date),items})
     const code=order.order.order_code
+    await api(warehouse, '/orders/'+code, 'GET', undefined, 404)
     const quoted=await api('', '/shipping/quote?delivery_zone_id='+catalog.delivery_zones[0].id)
     assert.equal(order.payment.amount,pkg.price+quoted.total_delivery_fee)
     assert.equal(order.order_items.reduce((n,i)=>n+i.unit_price*i.quantity,0),pkg.price)
