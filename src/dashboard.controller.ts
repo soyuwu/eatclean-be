@@ -76,7 +76,7 @@ export class DashboardController {
       missing.set(dish.dish_id, dish)
     }
     const result: PlanningBomResponse = {
-      plan: {id, delivery_date: date, cutoff_at: cutoffDay + 'T23:59:00+07:00', total_deliveries: summary.kpi.total_orders,
+      plan: {id, delivery_date: date, cutoff_at: cutoffDay + 'T' + (state.catalog?.system_settings.find(s => s.setting_key === 'CUTOFF_TIME')?.setting_value ?? '23:59') + ':00+07:00', total_deliveries: summary.kpi.total_orders,
         total_meals: batches.reduce((n, b) => n + b.planned_portions, 0), status: 'OPEN', locked_at: null},
       batches, missing_recipe_dishes: [...missing.values()], materials: [], draft_purchase_orders: [], shipment_booked_count: 0,
     }

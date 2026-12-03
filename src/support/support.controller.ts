@@ -8,12 +8,21 @@ function eligible(state: AccountState): ComplaintEligibleDelivery[] {
   return (state.orders ?? []).flatMap(r => r.order_deliveries.flatMap(d => {
     const age = Math.round((parseIsoDate(toIsoDate(new Date())).getTime()-parseIsoDate(d.delivery_date).getTime())/86400000)
     if (d.status !== 'DELIVERED' || age < 0 || age >= 5) return []
+    if (r.payment.status !== 'PAID') return []
+    const claimed = new Map<string, number>()
+    for (const c of state.cases ?? []) {
+      if (c.order_delivery_id !== d.id || c.status === 'REJECTED') continue
+      if (!c.refunds.some(f => ['PENDING', 'PROCESSING', 'SUCCEEDED'].includes(f.status))) continue
+      for (const item of c.items) {
+        claimed.set(item.order_item_id, (claimed.get(item.order_item_id) ?? 0) + item.quantity)
+      }
+    }
     return [{order_id:r.order.id,order_code:r.order.order_code,order_delivery_id:d.id,delivery_code:d.delivery_code,
       delivery_date:d.delivery_date,delivery_status:'DELIVERED' as const,package_name:r.package_name,package_price:r.order.package_price,
       total_main_dishes:r.order_items.filter(i => i.item_type === 'DISH').length,days_remaining:5-age,
       has_open_complaint:!!state.cases?.some(c => c.order_delivery_id === d.id && c.status === 'OPEN'),
       items:r.order_items.filter(i => i.day_sequence === d.day_sequence).map(i => ({order_item_id:i.id,meal_slot:i.meal_slot,
-        item_type:i.item_type,name:i.dish_name ?? i.add_on_name!,max_quantity:i.quantity,unit_price:i.unit_price}))}]
+        item_type:i.item_type,name:i.dish_name ?? i.add_on_name!,max_quantity:Math.max(0,i.quantity-(claimed.get(i.id) ?? 0)),unit_price:i.unit_price})).filter(i=>i.max_quantity>0)}]
   }))
 }
 
@@ -76,7 +85,14 @@ export class SupportController {
       const c = s.cases?.find(c => c.id === id)
       if (!c) throw new NotFoundException()
       if (c.status === 'REJECTED' || c.refunds.some(r => ['PROCESSING','SUCCEEDED'].includes(r.status))) throw new ConflictException()
-      return Object.assign(c,bank(b))
+      const details = bank(b)
+      for (const refund of c.refunds.filter(f => f.status === 'PENDING' || f.status === 'FAILED')) {
+        refund.bank_bin = details.refund_bank_bin
+        refund.account_name = details.refund_account_name
+        refund.account_no = details.refund_account_no
+      }
+      return Object.assign(c,details)
     },true)
   }
 }
+

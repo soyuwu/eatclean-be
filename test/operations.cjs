@@ -1,0 +1,173 @@
+const assert = require('node:assert/strict')
+const {randomUUID} = require('node:crypto')
+const {Pool} = require('pg')
+const {NestFactory} = require('@nestjs/core')
+const path = require('node:path')
+const {AppModule} = require(path.resolve('dist/app.module'))
+const {DatabaseService} = require(path.resolve('dist/database.service'))
+const {buildFiveDaySchedule, getMinSelectableDeliveryDate, toIsoDate} = require(path.resolve('dist/catalog/schedule'))
+
+async function run() {
+  const host = new Pool()
+  const name = 'eatclean_test_' + randomUUID().replaceAll('-', '')
+  await host.query('CREATE DATABASE ' + name)
+  process.env.PGDATABASE = name
+  process.env.ENABLE_PAYMENT_SIMULATION = 'true'
+  process.env.ENABLE_CARRIER_SIMULATION = 'true'
+  let app
+  try {
+    app = await NestFactory.create(AppModule, {logger:false})
+    await app.listen(0,'127.0.0.1')
+    const url = await app.getUrl()
+    let calls = 0
+    async function api(token, route, method = 'GET', body, status) {
+      const r = await fetch(url + route, {method,headers:{'content-type':'application/json',authorization:token?'Bearer '+token:''},body:JSON.stringify(body)})
+      const text = await r.text()
+      assert.ok(status ? r.status === status : r.ok, method+' '+route+' '+r.status+' '+text.slice(0,400))
+      calls++
+      return text ? JSON.parse(text) : undefined
+    }
+    const roles = {}
+    for(const role of ['CUSTOMER','ADMIN','WAREHOUSE','KITCHEN','PACKER','CSKH']){
+      const session = await api('', '/auth/register','POST',{email:role+'@example.test',password:randomUUID(),full_name:role,phone:'0900000000'})
+      if(role!=='CUSTOMER') await app.get(DatabaseService).pool.query("UPDATE accounts SET state=jsonb_set(state,'{role,code}',to_jsonb($1::text)) WHERE id=$2",[role,session.user.id])
+      roles[role]=session.access_token
+    }
+    const {CUSTOMER:user,ADMIN:admin,WAREHOUSE:warehouse,KITCHEN:kitchen,PACKER:packer,CSKH:care}=roles
+    const catalog=await api('', '/catalog')
+    const pkg=catalog.packages[0], dish=catalog.weekly_menus[0].days[0].items[0].dish
+    const days=buildFiveDaySchedule(toIsoDate(getMinSelectableDeliveryDate()),catalog.weekly_menus)
+    const date=days[0].delivery_date
+    for(const route of ['dashboard','planning','production-packing','delivery-dispatch','procurement-inventory','catalog-system','orders','support-cases','refunds','consultations']){
+      const routeUrl='/admin/'+route+'?delivery_date='+date
+      await api(user,routeUrl,'GET',undefined,403)
+      await api(admin,routeUrl)
+    }
+    const items=days.flatMap(d=>pkg.meal_slots.flatMap(s=>Array.from({length:s.dish_count},(_,i)=>({day_sequence:d.day_sequence,meal_slot:s.meal_slot,slot_index:i+1,item_type:'DISH',dish_id:dish.id,quantity:1}))))
+    const order=await api(user,'/orders','POST',{package_id:pkg.id,delivery_zone_id:catalog.delivery_zones[0].id,ship_to_name:'Test',ship_to_address:'Test',ship_to_phone:'0900000000',custom_count:0,delivery_dates:days.map(d=>d.delivery_date),items})
+    const code=order.order.order_code
+    const quoted=await api('', '/shipping/quote?delivery_zone_id='+catalog.delivery_zones[0].id)
+    assert.equal(order.payment.amount,pkg.price+quoted.total_delivery_fee)
+    assert.equal(order.order_items.reduce((n,i)=>n+i.unit_price*i.quantity,0),pkg.price)
+    await api(user,'/payments/'+code+'/expire','POST')
+    await api(user,'/payments/'+code+'/simulate-paid','POST',undefined,409)
+    await api(user,'/orders/'+code+'/payment-link','POST')
+    const paid=await Promise.all([1,2].map(()=>api(user,'/payments/'+code+'/simulate-paid','POST')))
+    assert.ok(paid[0].payment.transaction_ref)
+    assert.equal(paid[0].payment.transaction_ref,paid[1].payment.transaction_ref)
+    const bank={refund_bank_bin:'TEST',refund_account_name:'TEST',refund_account_no:'000000'}
+    const [addon]=await api('', '/add-on-products')
+    const extraItems=[...items,{item_type:'ADDON',add_on_product_id:addon.id,day_sequence:1,meal_slot:pkg.meal_slots[0].meal_slot,quantity:2,unit_price:1}]
+    const extra=await api(user,'/orders','POST',{package_id:pkg.id,delivery_zone_id:catalog.delivery_zones[0].id,ship_to_name:'Test',
+      ship_to_address:'Test',ship_to_phone:'0900000000',custom_count:0,delivery_dates:days.map(d=>d.delivery_date),items:extraItems})
+    assert.equal(extra.payment.amount,order.payment.amount+2*addon.price)
+    await api(user,'/payments/'+extra.order.order_code+'/simulate-paid','POST')
+    await api(care,'/admin/orders/'+extra.order.id+'/cancel','POST',{reason:'Test cancellation',...bank})
+    const customerOrder=await api(user,'/orders','POST',{...extra.order,delivery_dates:days.map(d=>d.delivery_date),items:extraItems})
+    const customerCode=customerOrder.order.order_code
+    await api(user,'/orders/'+customerCode+'/cancel','POST',bank,409)
+    await api(user,'/payments/'+customerCode+'/simulate-paid','POST')
+    await Promise.all([1,2].map(()=>api(user,'/orders/'+customerCode+'/cancel','POST',bank)))
+    const cancelCases=(await api(user,'/support-cases/me')).filter(c=>c.order_code===customerCode)
+    assert.equal(cancelCases.length,1)
+    await api(care,'/admin/support-cases/'+cancelCases[0].id+'/resolve','POST',{decision:'ACCEPT_REFUND'})
+    const customerRefund=(await api(care,'/admin/refunds')).find(f=>f.order_code===customerCode)
+    assert.equal(customerRefund.amount,customerOrder.payment.amount)
+    await api(care,'/admin/refunds/'+customerRefund.id+'/approve','POST')
+    await api(care,'/admin/refunds/'+customerRefund.id+'/reconcile','POST')
+    await api(admin,'/admin/planning/cutoff','POST',{delivery_date:date},409)
+    const managedDish=(await api(admin,'/admin/catalog-system')).dishes.find(d=>d.id===dish.id)
+    await api(admin,'/admin/dishes/'+dish.id,'PUT',{...managedDish,shelf_life_days:14})
+    await api(admin,'/admin/dishes/'+dish.id+'/recipe','PUT',{recipe_items:[{ingredient_id:'rice',ingredient_name:'Rice',unit:'kg',qty_per_portion:0.1}]})
+    await api(admin,'/admin/suppliers','POST',{name:'Test supplier'})
+    const cutoff=await api(admin,'/admin/planning/cutoff','POST',{delivery_date:date})
+    assert.equal(cutoff.plan.status,'LOCKED')
+    assert.equal((await api(admin,'/admin/planning/cutoff','POST',{delivery_date:date})).idempotent_skipped,true)
+    const inv=()=>api(warehouse,'/admin/procurement-inventory')
+    const [po]=(await inv()).purchase_orders
+    assert.equal(po.items.length,1)
+    await api(admin,'/admin/purchase-orders/'+po.id+'/approve','POST')
+    await api(warehouse,'/admin/purchase-orders/'+po.id+'/send','POST')
+    await api(warehouse,'/admin/purchase-orders/'+po.id+'/receive','POST',{is_partial:false,items:po.items.map(i=>({purchase_order_item_id:i.id,received_qty:i.ordered_qty,lot_code:'TEST',expiry_date:'2099-01-01'}))})
+    const prod=await api(kitchen,'/admin/production-packing?delivery_date='+date)
+    const [lot]=(await inv()).inventory_lots
+    for(const b of prod.batches){
+      await api(warehouse,'/admin/inventory/issue-fefo','POST',{inventory_lot_id:lot.id,production_batch_id:b.id,qty:Number((b.portion_factor*b.planned_portions*0.1).toFixed(3))})
+      await api(kitchen,'/admin/production-batches/'+b.id+'/qc','POST',{core_temp_c:4,qc_note:'Test'})
+      await api(kitchen,'/admin/production-batches/'+b.id+'/portioned','POST')
+    }
+    const [bag]=prod.packings
+    for(const i of bag.items)await api(packer,'/admin/packings/'+bag.id+'/items/'+i.id,'PATCH',{mode:'CHECK'})
+    await api(packer,'/admin/packings/'+bag.id+'/complete','POST',{cold_storage_slot_id:prod.cold_storage_slots[0].id})
+    for(const event of ['PICKED_UP','DELIVERED'])await api(warehouse,'/webhooks/carrier/simulate','POST',{order_delivery_id:bag.order_delivery_id,event})
+    assert.equal((await api(user,'/orders/'+code)).deliveries[0].status,'DELIVERED')
+    const ticket=await api(user,'/consultations','POST',{topic:'Test',question:'Test consultation'})
+    await api(care,'/admin/consultations/'+ticket.id+'/reply','POST',{reply:'Test reply'})
+    assert.equal((await api(user,'/consultations/me'))[0].reply,'Test reply')
+    const caseId=(await api(user,'/support-cases/me'))[0]?.id
+    assert.ok(caseId)
+    // Use a second, still-cancellable order to exercise the refund workflow.
+    const refund=(await api(care,'/admin/refunds')).find(f=>f.order_code===extra.order.order_code)
+    assert.equal(refund.amount,extra.payment.amount)
+    assert.equal(refund.status,'PENDING')
+    await api(care,'/admin/refunds/'+refund.id+'/approve','POST')
+    await api(care,'/admin/refunds/'+refund.id+'/reconcile','POST')
+    assert.equal((await api(user,'/support-cases/me')).find(c=>c.order_code===extra.order.order_code).refunds[0].status,'SUCCEEDED')
+    const timers=require('node:test').mock.timers
+    timers.enable({apis:['Date'],now:Date.parse(date+'T12:00:00+07:00')})
+    try {
+      const [delivery]=await api(user,'/support-cases/eligible-deliveries')
+      assert.equal(delivery.order_delivery_id,bag.order_delivery_id)
+      const [item,otherItem]=delivery.items
+      const claim={...bank,order_delivery_id:delivery.order_delivery_id,order_id:delivery.order_id,
+        description:'Damaged meal',reason_code:'DAMAGED',image_url:'data:image/png;base64,AA==',
+        items:[{order_item_id:item.order_item_id,quantity:1,unit_price:99999999}]}
+      await api(user,'/support-cases/complaints','POST',{...claim,items:[{order_item_id:item.order_item_id,quantity:item.max_quantity+1}]},400)
+      const complaint=await api(user,'/support-cases/complaints','POST',claim)
+      assert.equal(complaint.estimated_refund_amount,item.unit_price)
+      await api(user,'/support-cases/complaints','POST',claim,409)
+      const resolve='/admin/support-cases/'+complaint.id+'/resolve'
+      await api(user,resolve,'POST',{decision:'ACCEPT_REFUND'},403)
+      await Promise.all([1,2].map(()=>api(care,resolve,'POST',{decision:'ACCEPT_REFUND'})))
+      const refunds=(await api(care,'/admin/refunds')).filter(f=>f.support_case_id===complaint.id)
+      assert.equal(refunds.length,1)
+      const partial=refunds[0]
+      const path='/admin/refunds/'+partial.id
+      await api(user,'/support-cases/'+complaint.id+'/refund-account','PUT',{...bank,refund_account_no:'123456'})
+      const approvals=await Promise.all([1,2].map(()=>api(care,path+'/approve','POST')))
+      assert.ok(approvals[0].payos_payout_id)
+      assert.equal(approvals[0].account_no,'123456')
+      assert.equal(approvals[0].payos_payout_id,approvals[1].payos_payout_id)
+      await api(user,'/support-cases/'+complaint.id+'/refund-account','PUT',bank,409)
+      await Promise.all([1,2].map(()=>api(care,path+'/reconcile','POST')))
+      const settled=(await api(user,'/support-cases/me')).find(c=>c.id===complaint.id)
+      assert.equal(settled.status,'RESOLVED')
+      assert.equal(settled.refunds[0].amount,item.unit_price)
+      await api(user,'/support-cases/complaints','POST',claim,400)
+      if(otherItem){
+        const rejected=await api(user,'/support-cases/complaints','POST',{...claim,items:[{order_item_id:otherItem.order_item_id,quantity:1}]})
+        await api(care,'/admin/support-cases/'+rejected.id+'/resolve','POST',{decision:'REJECT_COMPLAINT'})
+        const customerCase=(await api(user,'/support-cases/me')).find(c=>c.id===rejected.id)
+        assert.equal(customerCase.status,'REJECTED')
+        assert.equal(customerCase.refunds.length,0)
+      }
+      // Historical overlapping requests must still respect the remaining payment balance.
+      const db=app.get(DatabaseService).pool
+      const {rows:[{state}]}=await db.query('SELECT state FROM accounts WHERE email=$1',['customer@example.test'])
+      const legacy=structuredClone(settled)
+      legacy.id=randomUUID()
+      legacy.status='OPEN'
+      legacy.refunds=[{...legacy.refunds[0],id:randomUUID(),support_case_id:legacy.id,status:'PENDING',amount:order.payment.amount,payos_payout_id:null}]
+      state.cases.push(legacy)
+      await db.query('UPDATE accounts SET state=$1 WHERE id=$2',[state,state.user.id])
+      await api(care,'/admin/refunds/'+legacy.refunds[0].id+'/approve','POST',undefined,409)
+      assert.equal((await api(care,'/admin/refunds')).find(f=>f.id===legacy.refunds[0].id).status,'PENDING')
+    } finally { timers.reset() }
+    console.log('PASS: '+calls+' HTTP checks, including authorization, cutoff, procurement, QC, packing, delivery and consultation')
+  } finally {
+    if(app)await app.close()
+    await host.query('DROP DATABASE '+name)
+    await host.end()
+  }
+}
+run().catch(e=>{console.error(e);process.exitCode=1})

@@ -2,7 +2,8 @@ import { BadRequestException, Body, Controller, Delete, Get, Headers, HttpCode, 
 import { randomUUID } from 'node:crypto'
 import { AccountService } from './account.service'
 import type { AddressUpsertRequest, LoginRequest, RegisterRequest, UpdateCustomerProfileRequest, UpdateUserProfileRequest } from './types'
-import { CATALOG_ALLERGENS, CATALOG_PACKAGES, CATALOG_ZONES } from '../catalog/seed'
+import { CatalogService } from '../catalog/catalog.service'
+import { CATALOG_ALLERGENS } from '../catalog/seed'
 import { computeTdeeResult } from '../survey/calculator'
 import type { TdeeSurveyInput } from '../survey/types'
 
@@ -19,7 +20,7 @@ function profileFields(body: UpdateCustomerProfileRequest) {
 
 @Controller()
 export class AccountController {
-  constructor(private readonly accounts: AccountService) {}
+  constructor(private readonly accounts: AccountService, private readonly catalogService: CatalogService) {}
 
   @Post('auth/register')
   register(@Body() body: RegisterRequest) { return this.accounts.register(body) }
@@ -52,8 +53,8 @@ export class AccountController {
     return this.accounts.access(header, state => Object.assign(state.customer_profile!,profileFields(body)),true)
   }
 
-  private saveAddress(header: string, body: AddressUpsertRequest, id?: string) {
-    if (!CATALOG_ZONES.some(z => z.id === body.delivery_zone_id && z.is_active) ||
+  private async saveAddress(header: string, body: AddressUpsertRequest, id?: string) {
+    if (!(await this.catalogService.getZones()).some(z => z.id === body.delivery_zone_id && z.is_active) ||
       ![body.recipient_name,body.phone,body.address_line].every(v => typeof v === 'string' && v.trim()) ||
       typeof body.is_default !== 'boolean') throw new BadRequestException('Invalid address')
     return this.accounts.access(header, state => {
@@ -98,23 +99,24 @@ export class AccountController {
   allergies(@Headers('authorization') h: string) {return this.accounts.readOptional(h,s => s.allergies.map(a => a.allergen_id), [])}
 
   @Get('tdee/bootstrap')
-  bootstrap(@Headers('authorization') h: string) {
-    const catalog = {allergens:CATALOG_ALLERGENS,packages:CATALOG_PACKAGES}
+  async bootstrap(@Headers('authorization') h: string) {
+    const catalog = {allergens:CATALOG_ALLERGENS,packages:await this.catalogService.getPackages(false)}
     return this.accounts.readOptional(h,
       s => ({...catalog,customer_profile:s.customer_profile,customer_allergies:s.allergies,last_result:s.survey}),
       {...catalog,customer_profile:null,customer_allergies:[],last_result:null})
   }
 
   @Post('tdee/calculate')
-  calculate(@Headers('authorization') h: string,@Body() input: TdeeSurveyInput) {
+  async calculate(@Headers('authorization') h: string,@Body() input: TdeeSurveyInput) {
+    const packages = await this.catalogService.getPackages(false)
     const fields = profileFields(input)
     if (Object.values(fields).includes(null) || !['BALANCED','HIGH_PROTEIN','LOW_CARB','VEGETARIAN'].includes(input.taste_preference)
       || !Array.isArray(input.allergen_ids) || !input.allergen_ids.every(id => CATALOG_ALLERGENS.some(a => a.id === id))) throw new BadRequestException()
-    if (!h) return computeTdeeResult(input,CATALOG_PACKAGES,null,[])
+    if (!h) return computeTdeeResult(input,packages,null,[])
     return this.accounts.access(h,s => {
       const profile = Object.assign(s.customer_profile!,fields)
       s.allergies = [...new Set(input.allergen_ids)].map(allergen_id => ({id:randomUUID(),customer_profile_id:profile.id,allergen_id}))
-      return s.survey = computeTdeeResult(input,CATALOG_PACKAGES,profile,s.allergies)
+      return s.survey = computeTdeeResult(input,packages,profile,s.allergies)
     },true)
   }
 

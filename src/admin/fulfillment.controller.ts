@@ -1,4 +1,4 @@
-﻿import { BadRequestException, Body, ConflictException, Controller, ForbiddenException, Get, Headers, HttpCode, NotFoundException, Param, Patch, Post, Query } from '@nestjs/common'
+import { BadRequestException, Body, ConflictException, Controller, ForbiddenException, Get, Headers, HttpCode, NotFoundException, Param, Patch, Post, Query } from '@nestjs/common'
 import { randomUUID } from 'node:crypto'
 import type { PoolClient } from 'pg'
 import { OperationsService, Operations } from './operations.service'
@@ -100,6 +100,11 @@ export class FulfillmentController {
       if(row.packed_at)return
       const slot=day.cold_storage_slots.find(slot=>slot.id===slotId)
       const rec=s.dispatch[day.delivery_date]?.find(r=>r.order_delivery_id===row.order_delivery_id)
+      for (const item of row.items.filter(i => i.is_checked)) {
+        const matching = day.batches.filter(b => b.dish_name === item.dish_name)
+        if (matching.some(b => b.status !== 'PORTIONED' || !b.expiry_date || b.expiry_date < day.delivery_date))
+          throw new ConflictException('Batch must be portioned and within shelf life on the delivery date')
+      }
       if(!rec||!row.tracking_code||row.items.some(i=>!i.is_checked&&!i.is_missing)||!slot||slot.used_bags>=slot.capacity_bags||
         slot.delivery_zone_id!==rec.delivery_zone_id)throw new ConflictException('Packing checklist or storage slot invalid')
       slot.used_bags++

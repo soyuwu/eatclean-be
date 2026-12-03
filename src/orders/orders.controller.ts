@@ -65,7 +65,7 @@ export class OrdersController {
         if (item.item_type !== 'DISH' || !dish || !slot || item.quantity !== 1 || !Number.isInteger(item.slot_index) ||
           item.slot_index! < 1 || item.slot_index! > slot.dish_count || used.has(key)) throw new BadRequestException()
         used.add(key)
-        return {...common,slot_index:item.slot_index,dish_id:dish.id,dish_name:dish.name,add_on_product_id:null,unit_price:Math.round(pkg.price/pkg.total_meals)}
+        return {...common,slot_index:item.slot_index,dish_id:dish.id,dish_name:dish.name,add_on_product_id:null,unit_price:Math.floor(pkg.price/pkg.total_meals) + (used.size <= pkg.price % pkg.total_meals ? 1 : 0)}
       })
       if (used.size !== pkg.meal_slots.reduce((sum,s) => sum + s.dish_count * 5,0)) throw new BadRequestException('Incomplete package')
       const record: CheckoutOrderRecord = {
@@ -81,7 +81,7 @@ export class OrdersController {
       }
       ;(state.orders ??= []).unshift(record)
       return record
-    },true)
+    },true,() => Array.isArray(b.delivery_dates) ? b.delivery_dates : [])
   }
 
   @Get('orders/me')
@@ -109,7 +109,7 @@ export class OrdersController {
       r.order_deliveries.forEach((d,i) => d.delivery_date = schedule[i].delivery_date)
       r.order.rescheduled_at = new Date().toISOString()
       return detail(r,s)
-    },true)
+    },true,() => this.schedule(start,menus).map(d=>d.delivery_date))
   }
 
   @Post('payments/:code/simulate-paid')
@@ -124,7 +124,7 @@ export class OrdersController {
       r.payment.transaction_ref = 'SIM-' + randomUUID()
       r.order.status = 'CONFIRMED'
       return r
-    },true)
+    },true,s => {const r=findOrder(s,code); return r.payment.status==='PAID'?[]:r.order_deliveries.map(d=>d.delivery_date)})
   }
 
   @Post('payments/:code/expire')

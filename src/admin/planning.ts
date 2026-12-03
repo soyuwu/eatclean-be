@@ -1,4 +1,4 @@
-﻿import { ConflictException } from '@nestjs/common'
+import { ConflictException } from '@nestjs/common'
 import { randomUUID } from 'node:crypto'
 import type { PoolClient } from 'pg'
 import type { Operations } from './operations.service'
@@ -20,7 +20,9 @@ export function materialsFor(plan: PlanningBomResponse, state: Operations) {
     }
   }
   for (const m of materials.values()) {
-    m.gross_qty = Math.ceil(m.net_qty*1000)/1000
+    const waste = Number(state.catalog?.system_settings.find(setting => setting.setting_key === 'BOM_WASTE_PCT')?.setting_value ?? 0)
+    m.yield_rate = 1 - waste / 100
+    m.gross_qty = Math.ceil(m.net_qty / m.yield_rate * 1000) / 1000
     m.available_stock_qty = state.inventory.inventory_lots.filter(l=>l.ingredient_id===m.ingredient_id && l.expiry_date>=plan.plan.delivery_date)
       .reduce((n,l)=>n+l.quantity_on_hand-l.reserved_qty,0)
     m.incoming_qty = state.inventory.purchase_orders.filter(p=>p.expected_date && p.expected_date<=plan.plan.delivery_date &&
@@ -58,7 +60,7 @@ export async function lockPlan(result: PlanningBomResponse, state: Operations, c
   }
   const prod: ProductionPackingData={delivery_date:plan.delivery_date,packings:[],cold_storage_slots:[],
     batches:result.batches.map(b=>{
-      const dish=CATALOG_DISHES.find(d=>d.id===b.dish_id)
+      const dish=(state.catalog?.dishes ?? CATALOG_DISHES).find(d=>d.id===b.dish_id)
       return {...b,delivery_date:plan.delivery_date,kcal:dish?.kcal??0,protein_g:dish?.protein_g??0,carb_g:dish?.carb_g??0,fat_g:dish?.fat_g??0,
         shelf_life_days:dish?.shelf_life_days??1,status:'PLANNED',core_temp_c:null,qc_note:null,cooked_at:null,expiry_date:null,material_lots:[]}
     })}

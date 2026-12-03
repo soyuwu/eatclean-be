@@ -124,7 +124,7 @@ export function receivePurchaseOrderGoods(state: Operations, actor: string, payl
   })
 
   const hasShortage = updatedItems.some((i) => i.received_qty_total < i.ordered_qty)
-  const nextStatus = payload.is_partial || hasShortage ? 'PARTIALLY_RECEIVED' : 'RECEIVED'
+  const nextStatus = hasShortage ? 'PARTIALLY_RECEIVED' : 'RECEIVED'
 
   const updatedPo: PurchaseOrderDetail = {
     ...targetPo,
@@ -153,11 +153,13 @@ export function resolvePoShortage(state: Operations, actor: string, po_id: strin
   data.purchase_orders = data.purchase_orders.map((p) => (p.id === po_id ? updated : p))
 
   if (strategy === 'EMERGENCY_PO') {
+    const emergencyId = randomUUID()
     const shortageItems = target.items
       .filter((i) => i.ordered_qty > i.received_qty_total)
       .map((i, idx) => ({
         ...i,
         id: `poi-emg-${randomUUID()}-${idx}`,
+        purchase_order_id: emergencyId,
         ordered_qty: Number((i.ordered_qty - i.received_qty_total).toFixed(3)),
         received_qty_total: 0,
         default_lot_code: `${i.default_lot_code}-BU`,
@@ -165,7 +167,7 @@ export function resolvePoShortage(state: Operations, actor: string, po_id: strin
 
     if (shortageItems.length > 0) {
       const emergencyPo: PurchaseOrderDetail = {
-        id: `po-emg-${randomUUID()}`,
+        id: emergencyId,
         po_code: `${target.po_code}-BU`,
         supplier_id: target.supplier_id,
         supplier_name: target.supplier_name,
@@ -226,6 +228,9 @@ export function issueFefoToKitchen(state: Operations, actor: string, payload: Is
 
   const batch = Object.values(state.production).flatMap(day => day.batches).find(b => b.id === payload.production_batch_id)
   if (!batch || batch.status === 'PORTIONED') throw new ConflictException('Invalid production batch')
+  const minExpiry = [todayIso,batch.delivery_date].sort()[1]
+  if (data.inventory_lots.some(other => other.ingredient_id===lot.ingredient_id && other.quantity_on_hand>0 &&
+    other.expiry_date>=minExpiry && other.expiry_date<lot.expiry_date)) throw new ConflictException('Use the earliest eligible lot first')
   if (lot.expiry_date < batch.delivery_date) throw new ConflictException('Lot expires before delivery')
   batch.material_lots.push({id:randomUUID(),production_batch_id:batch.id,inventory_lot_id:lot.id,lot_code:lot.lot_code,ingredient_name:lot.ingredient_name,used_qty:payload.qty,unit:lot.unit,expiry_date:lot.expiry_date})
   batch.status = 'IN_PROGRESS'
@@ -242,6 +247,7 @@ export function discardInventoryLot(state: Operations, actor: string, payload: D
   }
 
   lot.quantity_on_hand = Number((lot.quantity_on_hand - payload.qty).toFixed(3))
+  lot.reserved_qty = Math.min(lot.reserved_qty,lot.quantity_on_hand)
   data.stock_movements.unshift({
     id: `mv-${randomUUID()}`,
     inventory_lot_id: lot.id,

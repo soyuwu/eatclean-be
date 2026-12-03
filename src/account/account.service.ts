@@ -1,4 +1,4 @@
-import type { ConsultationTicket, SupportCaseDetail } from '../support/types'
+﻿import type { ConsultationTicket, SupportCaseDetail } from '../support/types'
 import type { CheckoutOrderRecord } from '../orders/types'
 import type { Review } from '../orders/detail'
 import { Injectable, OnModuleInit, UnauthorizedException, ConflictException, BadRequestException } from '@nestjs/common'
@@ -32,6 +32,7 @@ export class AccountService implements OnModuleInit {
         token_hash text PRIMARY KEY, account_id uuid REFERENCES accounts(id) ON DELETE CASCADE,
         expires_at timestamptz NOT NULL DEFAULT now() + interval '7 days'
       );
+      CREATE TABLE IF NOT EXISTS password_resets(account_id uuid PRIMARY KEY REFERENCES accounts(id) ON DELETE CASCADE, token_hash text UNIQUE NOT NULL, expires_at timestamptz NOT NULL, issued_at timestamptz NOT NULL DEFAULT now());
     `)
   }
 
@@ -81,15 +82,20 @@ export class AccountService implements OnModuleInit {
     }
   }
 
-  async access<T>(header: string | undefined, action: (state: AccountState) => T, write = false): Promise<T> {
+  async access<T>(header: string | undefined, action: (state: AccountState) => T, write = false, deliveryDates?: (state: AccountState) => string[]): Promise<T> {
     if (!header?.startsWith('Bearer ')) throw new UnauthorizedException()
     const client = await this.db.pool.connect()
     try {
       await client.query('BEGIN')
+      const locked = deliveryDates
+        ? (await client.query("SELECT data->'plans' AS plans FROM operations WHERE id=1 FOR SHARE")).rows[0].plans
+        : undefined
       const {rows} = await client.query(`SELECT a.state FROM accounts a JOIN sessions s ON s.account_id=a.id
         WHERE s.token_hash=$1 AND s.expires_at>now() ${write ? 'FOR UPDATE OF a' : ''}`, [digest(header.slice(7))])
       const state = rows[0]?.state as AccountState | undefined
       if (state?.user.status !== 'ACTIVE') throw new UnauthorizedException()
+      if (deliveryDates && deliveryDates(state).some(date => Object.hasOwn(locked, date)))
+        throw new ConflictException('Ngày giao đã chốt kế hoạch. Vui lòng chọn lịch khác.')
       const result = action(state)
       if (write) await client.query('UPDATE accounts SET state=$1 WHERE id=$2', [state,state.user.id])
       await client.query('COMMIT')
@@ -104,5 +110,6 @@ export class AccountService implements OnModuleInit {
     if (header?.startsWith('Bearer ')) await this.db.pool.query('DELETE FROM sessions WHERE token_hash=$1', [digest(header.slice(7))])
   }
 }
+
 
 

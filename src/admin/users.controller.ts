@@ -1,4 +1,4 @@
-﻿import { BadRequestException, Body, ConflictException, Controller, Get, Header, HttpCode, Injectable, NotFoundException, OnModuleInit, Param, Patch, Post, Put, Headers, ServiceUnavailableException } from '@nestjs/common'
+import { BadRequestException, Body, ConflictException, Controller, Get, Header, HttpCode, Injectable, NotFoundException, OnModuleInit, Param, Patch, Post, Put, Headers, ServiceUnavailableException } from '@nestjs/common'
 import { randomBytes, randomUUID, createHash, scrypt } from 'node:crypto'
 import { promisify } from 'node:util'
 import { createTransport } from 'nodemailer'
@@ -56,9 +56,8 @@ export class UsersController {
 }
 
 @Controller('auth')
-export class PasswordController implements OnModuleInit {
+export class PasswordController {
   constructor(private readonly db:DatabaseService){}
-  async onModuleInit(){await this.db.pool.query('CREATE TABLE IF NOT EXISTS password_resets(account_id uuid PRIMARY KEY REFERENCES accounts(id) ON DELETE CASCADE, token_hash text UNIQUE NOT NULL, expires_at timestamptz NOT NULL, issued_at timestamptz NOT NULL DEFAULT now())')}
   @Post('forgot-password')
   async request(@Body('email') raw:string){
     if(typeof raw!=='string'||!/^\S+@\S+\.\S+$/.test(raw.trim()))throw new BadRequestException('Invalid email')

@@ -1,4 +1,4 @@
-﻿import { BadRequestException, Body, ConflictException, Controller, ForbiddenException, Get, Headers, NotFoundException, Param, Post, Put } from '@nestjs/common'
+import { BadRequestException, Body, ConflictException, Controller, ForbiddenException, Get, Headers, NotFoundException, Param, Post, Put } from '@nestjs/common'
 import { randomUUID } from 'node:crypto'
 import type { AccountState } from '../account/account.service'
 import type { CheckoutOrderRecord } from '../orders/types'
@@ -141,6 +141,12 @@ export class CareController {
     return this.change(h,{cases:[{refunds:[{id}]}]},(a,actor)=>{
       const c=a.cases!.find(c=>c.refunds.some(f=>f.id===id))!,r=getCase(a,c.id).r,f=c.refunds.find(f=>f.id===id)!
       const now=new Date().toISOString()
+      // Repeat calls return the recorded outcome without generating another payout reference.
+      if ((action==='reject' && f.status==='CANCELLED') ||
+          (action==='reconcile' && f.status==='SUCCEEDED') ||
+          (['approve','retry'].includes(action) && ['PROCESSING','SUCCEEDED'].includes(f.status))) {
+        return refundView(f,c,r,a)
+      }
       if(action==='reject'){
         if(!['PENDING','FAILED'].includes(f.status))throw new ConflictException()
         f.status='CANCELLED';f.failure_reason=reason?.trim()||'CSKH từ chối';c.status='REJECTED';c.resolved_at=now
@@ -151,7 +157,7 @@ export class CareController {
           if(f.status!=='PROCESSING')throw new ConflictException()
           f.status='SUCCEEDED';f.refunded_at=now;c.status='RESOLVED';c.resolved_at=now
         }else{
-          if(f.status!==(action==='approve'?'PENDING':'FAILED')||!f.bank_bin||!f.account_no||!f.account_name||
+          if(r.payment.status!=='PAID'||!Number.isSafeInteger(f.amount)||f.amount<=0||f.status!==(action==='approve'?'PENDING':'FAILED')||!f.bank_bin||!f.account_no||!f.account_name||
             f.amount+refundView(f,c,r,a).already_refunded_amount>r.payment.amount)throw new ConflictException()
           f.status='PROCESSING';f.approved_at=now;f.approved_by_user_id=actor;f.payos_payout_id='SIM-'+randomUUID();f.failure_reason=null
         }

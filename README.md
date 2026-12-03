@@ -30,5 +30,18 @@ Giữ Nginx trên host và chuyển tiếp request `/api/...` đến `http://127
 
 Tham số `-v` của `docker compose down -v` xóa volume dữ liệu. PostgreSQL dùng mật khẩu trong `.env` khi khởi tạo volume lần đầu.
 
-Đăng ký tài khoản khách hàng từ FE để thử luồng đặt đơn. Backend tính giá theo danh mục, lưu phiên, hồ sơ và đơn hàng trong PostgreSQL. Để kiểm thử xác nhận thanh toán trên máy phát triển, đặt `ENABLE_PAYMENT_SIMULATION=true` trong `.env` của BE rồi chạy lại Compose. Tích hợp PayOS thực tế, khôi phục mật khẩu qua email và API quản trị còn thiếu.
+Đăng ký tài khoản khách hàng từ FE để thử luồng đặt đơn. Backend tính giá theo danh mục, lưu phiên, hồ sơ và đơn hàng trong PostgreSQL. Để kiểm thử xác nhận thanh toán trên máy phát triển, đặt `ENABLE_PAYMENT_SIMULATION=true` trong `.env` của BE rồi chạy lại Compose. Giao dịch và hoàn tiền thử nghiệm dùng mã SIM. Bật `ENABLE_CARRIER_SIMULATION=true` trong môi trường thử nghiệm để gọi API mô phỏng sự kiện giao hàng.
+
+## Thử luồng quản trị
+
+Thêm công thức cho các món trong đơn đã thanh toán. Thêm nhà cung cấp khi kho thiếu nguyên liệu, sau đó chốt kế hoạch theo ngày giao. PO nháp hiện dùng nhà cung cấp đang hoạt động đầu tiên. Vận đơn và vị trí kho lạnh của luồng này được mô phỏng nội bộ.
+
+Để gửi email đặt lại mật khẩu, cấu hình `SMTP_HOST`, `SMTP_PORT`, `MAIL_FROM`, `PUBLIC_API_URL` và thông tin xác thực SMTP khi máy chủ yêu cầu. URL phải truy cập được từ trình duyệt người nhận và gồm tiền tố `/api`. Liên kết hết hạn sau 20 phút.
+
+Để kiểm thử các API cùng PostgreSQL, chạy lệnh dưới đây từ thư mục backend sau khi build Docker. Bài kiểm thử tạo database riêng và xóa sau khi chạy, cần quyền tạo database.
+
+```powershell
+Get-Content -Raw -Encoding utf8 test/operations.cjs | docker compose exec -T api node
+```
+
 
