@@ -1,15 +1,15 @@
 import { Module } from '@nestjs/common'
 import { ScheduleModule } from '@nestjs/schedule'
-import { CatalogModule } from './catalog/catalog.module'
 import { AccountModule } from './account/account.module'
-import { SurveyModule } from './survey/survey.module'
-import { OrdersModule } from './orders/orders.module'
-import { SupportModule } from './support/support.module'
-import { InventoryModule } from './admin/inventory.module'
-import { FulfillmentModule } from './admin/fulfillment.module'
 import { AdminModule } from './admin/admin.module'
+import { FulfillmentModule } from './admin/fulfillment.module'
+import { InventoryModule } from './admin/inventory.module'
+import { CatalogModule } from './catalog/catalog.module'
 import { DashboardModule } from './dashboard.module'
 import { HealthModule } from './health.module'
+import { OrdersModule } from './orders/orders.module'
+import { SupportModule } from './support/support.module'
+import { SurveyModule } from './survey/survey.module'
 
 @Module({
   imports: [

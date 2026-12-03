@@ -1,12 +1,12 @@
-﻿import type { ConsultationTicket, SupportCaseDetail } from '../support/types'
-import type { CheckoutOrderRecord } from '../orders/types'
-import type { Review } from '../orders/detail'
-import { Injectable, OnModuleInit, UnauthorizedException, ConflictException, BadRequestException } from '@nestjs/common'
-import { createHash, randomBytes, randomUUID, scrypt, timingSafeEqual } from 'node:crypto'
+﻿import { BadRequestException,ConflictException,Injectable,OnModuleInit,UnauthorizedException } from '@nestjs/common'
+import { createHash,randomBytes,randomUUID,scrypt,timingSafeEqual } from 'node:crypto'
 import { promisify } from 'node:util'
 import { DatabaseService } from '../database.service'
-import type { AccountOverview, RegisterRequest, LoginRequest } from './types'
-import type { CustomerAllergy, TdeeCalculationResult } from '../survey/types'
+import type { Review } from '../orders/detail'
+import type { CheckoutOrderRecord } from '../orders/types'
+import type { ConsultationTicket,SupportCaseDetail } from '../support/types'
+import type { CustomerAllergy,TdeeCalculationResult } from '../survey/types'
+import type { AccountOverview,LoginRequest,RegisterRequest } from './types'
 
 const derive = promisify(scrypt)
 const digest = (token: string) => createHash('sha256').update(token).digest('hex')

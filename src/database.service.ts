@@ -1,5 +1,5 @@
-﻿import { Injectable, OnApplicationShutdown } from '@nestjs/common';
-import { Pool } from 'pg';
+﻿import { Injectable,OnApplicationShutdown } from '@nestjs/common'
+import { Pool } from 'pg'
 
 @Injectable()
 export class DatabaseService implements OnApplicationShutdown {

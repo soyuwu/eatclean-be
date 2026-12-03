@@ -1,6 +1,6 @@
 import { Module } from '@nestjs/common'
-import { DatabaseModule } from '../database.module'
 import { AccountStoreModule } from '../account/account-store.module'
+import { DatabaseModule } from '../database.module'
 import { OperationsService } from './operations.service'
 
 @Module({

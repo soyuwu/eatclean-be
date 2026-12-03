@@ -1,8 +1,8 @@
-import { Injectable, NotFoundException } from '@nestjs/common'
-import { buildCatalog, CATALOG_DISHES, CATALOG_PACKAGES } from './seed'
-import { ADD_ON_PRODUCTS, ZONE_DELIVERY_FEES } from './add-ons'
+import { Injectable,NotFoundException } from '@nestjs/common'
 import { OperationsService } from '../operations/operations.service'
-import type { DishDetail, WeeklyMenuDay, PackageDetail, MealCatalogResponse } from './types'
+import { ADD_ON_PRODUCTS,ZONE_DELIVERY_FEES } from './add-ons'
+import { buildCatalog,CATALOG_DISHES,CATALOG_PACKAGES } from './seed'
+import type { DishDetail,MealCatalogResponse,PackageDetail,WeeklyMenuDay } from './types'
 
 @Injectable()
 export class CatalogService {
