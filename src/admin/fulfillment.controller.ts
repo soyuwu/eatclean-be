@@ -1,7 +1,7 @@
 import { BadRequestException, Body, ConflictException, Controller, ForbiddenException, Get, Headers, HttpCode, NotFoundException, Param, Patch, Post, Query } from '@nestjs/common'
 import { randomUUID } from 'node:crypto'
 import type { PoolClient } from 'pg'
-import { OperationsService, Operations } from './operations.service'
+import { OperationsService, Operations } from '../operations/operations.service'
 import type { AccountState } from '../account/account.service'
 import type { DeliveryStatus } from '../orders/types'
 import type { SimulatedWebhookEvent } from './dispatch-types'

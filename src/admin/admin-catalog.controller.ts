@@ -1,5 +1,5 @@
 import { BadRequestException, Body, Controller, Get, Headers, HttpCode, Param, Patch, Post, Put } from '@nestjs/common'
-import { OperationsService } from './operations.service'
+import { OperationsService } from '../operations/operations.service'
 import { managedCatalog } from './managed-catalog'
 import type { AdminCatalogSystemData, RecipeItemRow } from './catalog-types'
 import * as actions from './catalog-actions'

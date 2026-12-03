@@ -463,3 +463,7 @@ The following are explicitly outside this refactor:
 - New business features
 
 Produce a separate future plan for database normalization, including migration strategy, foreign keys, indexes, data integrity, concurrency, and rollback requirements, but do not implement that migration.
+
+## Implementation notes
+
+Phase 1 splits AccountStoreModule from AccountModule. The account HTTP controller consumes CatalogService, while CatalogService reads operations and OperationsService consumes account sessions. Importing only AccountStoreModule in OperationsModule keeps the graph acyclic. SurveyModule owns the TDEE routes.

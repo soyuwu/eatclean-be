@@ -1,7 +1,7 @@
-﻿import { Injectable, NotFoundException } from '@nestjs/common'
+import { Injectable, NotFoundException } from '@nestjs/common'
 import { buildCatalog, CATALOG_DISHES, CATALOG_PACKAGES } from './seed'
 import { ADD_ON_PRODUCTS, ZONE_DELIVERY_FEES } from './add-ons'
-import { OperationsService } from '../admin/operations.service'
+import { OperationsService } from '../operations/operations.service'
 import type { DishDetail, WeeklyMenuDay, PackageDetail, MealCatalogResponse } from './types'
 
 @Injectable()

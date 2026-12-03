@@ -1,4 +1,4 @@
-import { OperationsService, Operations } from './admin/operations.service'
+import { OperationsService, Operations } from './operations/operations.service'
 import { lockPlan, materialsFor } from './admin/planning'
 import type { PlanningBomResponse } from './admin/planning-types'
 import { BadRequestException, Body, Post, Controller, ForbiddenException, Get, Headers, Query } from '@nestjs/common'
@@ -136,4 +136,3 @@ export class DashboardController {
     }
   }
 }
-

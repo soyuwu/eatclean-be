@@ -1,7 +1,7 @@
 import { BadRequestException, ConflictException } from '@nestjs/common'
 import { randomUUID } from 'node:crypto'
 import { toIsoDate } from '../catalog/schedule'
-import type { Operations } from './operations.service'
+import type { Operations } from '../operations/operations.service'
 import type {
   CreateManualPoPayload,
   CreateSupplierPayload,
@@ -350,4 +350,3 @@ export function toggleSupplierActive(state: Operations, actor: string, supplier_
 
   return { supplier: target, is_paused }
 }
-

@@ -3,7 +3,7 @@ import { randomUUID } from 'node:crypto'
 import type { AccountState } from '../account/account.service'
 import type { CheckoutOrderRecord } from '../orders/types'
 import type { SupportCaseDetail, Refund } from '../support/types'
-import { OperationsService } from './operations.service'
+import { OperationsService } from '../operations/operations.service'
 import { parseIsoDate, addDays, toIsoDate } from '../catalog/schedule'
 
 function orderView(r:CheckoutOrderRecord){

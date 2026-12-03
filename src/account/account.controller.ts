@@ -3,20 +3,7 @@ import { randomUUID } from 'node:crypto'
 import { AccountService } from './account.service'
 import type { AddressUpsertRequest, LoginRequest, RegisterRequest, UpdateCustomerProfileRequest, UpdateUserProfileRequest } from './types'
 import { CatalogService } from '../catalog/catalog.service'
-import { CATALOG_ALLERGENS } from '../catalog/seed'
-import { computeTdeeResult } from '../survey/calculator'
-import type { TdeeSurveyInput } from '../survey/types'
-
-function profileFields(body: UpdateCustomerProfileRequest) {
-  const { gender, birth_date, height_cm, weight_kg, activity_level, goal } = body
-  if ((gender !== null && !['MALE','FEMALE'].includes(gender)) ||
-    (birth_date !== null && (!/^\d{4}-\d{2}-\d{2}$/.test(birth_date) || !Number.isFinite(Date.parse(birth_date)) || Date.parse(birth_date) > Date.now())) ||
-    (height_cm !== null && !(Number.isFinite(height_cm) && height_cm > 0 && height_cm <= 300)) ||
-    (weight_kg !== null && !(Number.isFinite(weight_kg) && weight_kg > 0 && weight_kg <= 700)) ||
-    (activity_level !== null && !['SEDENTARY','LIGHT','MODERATE','ACTIVE','VERY_ACTIVE'].includes(activity_level)) ||
-    (goal !== null && !['LOSE_WEIGHT','MAINTAIN','GAIN_MUSCLE'].includes(goal))) throw new BadRequestException('Invalid profile')
-  return {gender,birth_date,height_cm,weight_kg,activity_level,goal}
-}
+import { profileFields } from './profile-fields'
 
 @Controller()
 export class AccountController {
@@ -98,30 +85,4 @@ export class AccountController {
   @Get('account/allergies')
   allergies(@Headers('authorization') h: string) {return this.accounts.readOptional(h,s => s.allergies.map(a => a.allergen_id), [])}
 
-  @Get('tdee/bootstrap')
-  async bootstrap(@Headers('authorization') h: string) {
-    const catalog = {allergens:CATALOG_ALLERGENS,packages:await this.catalogService.getPackages(false)}
-    return this.accounts.readOptional(h,
-      s => ({...catalog,customer_profile:s.customer_profile,customer_allergies:s.allergies,last_result:s.survey}),
-      {...catalog,customer_profile:null,customer_allergies:[],last_result:null})
-  }
-
-  @Post('tdee/calculate')
-  async calculate(@Headers('authorization') h: string,@Body() input: TdeeSurveyInput) {
-    const packages = await this.catalogService.getPackages(false)
-    const fields = profileFields(input)
-    if (Object.values(fields).includes(null) || !['BALANCED','HIGH_PROTEIN','LOW_CARB','VEGETARIAN'].includes(input.taste_preference)
-      || !Array.isArray(input.allergen_ids) || !input.allergen_ids.every(id => CATALOG_ALLERGENS.some(a => a.id === id))) throw new BadRequestException()
-    if (!h) return computeTdeeResult(input,packages,null,[])
-    return this.accounts.access(h,s => {
-      const profile = Object.assign(s.customer_profile!,fields)
-      s.allergies = [...new Set(input.allergen_ids)].map(allergen_id => ({id:randomUUID(),customer_profile_id:profile.id,allergen_id}))
-      return s.survey = computeTdeeResult(input,packages,profile,s.allergies)
-    },true)
-  }
-
-  @Post('tdee/reset') @HttpCode(204)
-  reset(@Headers('authorization') h: string) {
-    if (h) return this.accounts.access(h,s => {s.survey = null},true)
-  }
 }

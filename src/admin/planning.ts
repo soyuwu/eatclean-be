@@ -1,7 +1,7 @@
 import { ConflictException } from '@nestjs/common'
 import { randomUUID } from 'node:crypto'
 import type { PoolClient } from 'pg'
-import type { Operations } from './operations.service'
+import type { Operations } from '../operations/operations.service'
 import type { PlanningBomResponse, DeliveryDayPlanMaterial } from './planning-types'
 import type { AccountState } from '../account/account.service'
 import { CATALOG_DISHES, CATALOG_ZONES } from '../catalog/seed'

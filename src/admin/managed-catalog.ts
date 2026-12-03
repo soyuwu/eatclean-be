@@ -1,5 +1,5 @@
-﻿import type { AdminCatalogSystemData } from './catalog-types'
-import type { Operations } from './operations.service'
+import type { AdminCatalogSystemData } from './catalog-types'
+import type { Operations } from '../operations/operations.service'
 import { buildCatalog, CATALOG_DISHES } from '../catalog/seed'
 import { ADD_ON_PRODUCTS } from '../catalog/add-ons'
 

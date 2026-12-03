@@ -2,7 +2,7 @@ import { BadRequestException, Body, ConflictException, Controller, Get, Header, 
 import { randomBytes, randomUUID, createHash, scrypt } from 'node:crypto'
 import { promisify } from 'node:util'
 import { createTransport } from 'nodemailer'
-import { OperationsService } from './operations.service'
+import { OperationsService } from '../operations/operations.service'
 import type { AccountState } from '../account/account.service'
 import type { RoleCode, UserStatus } from '../account/types'
 import type { AdminUserItem } from './catalog-types'

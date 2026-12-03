@@ -1,5 +1,5 @@
 import { Body, Controller, Get, Headers, HttpCode, Param, Patch, Post, Put, ForbiddenException } from '@nestjs/common'
-import { OperationsService } from './operations.service'
+import { OperationsService } from '../operations/operations.service'
 import * as inventory from './inventory'
 import type { CreateManualPoPayload, ReceivePoPayload, IssueFefoPayload, DiscardLotPayload, CreateSupplierPayload } from './inventory-types'
 
