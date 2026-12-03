@@ -1,4 +1,4 @@
-import type { ScheduledDeliveryDay, WeeklyMenu } from './types'
+import type { ScheduledDeliveryDay,WeeklyMenu } from './types'
 
 const WEEKDAY_SHORT = ['CN', 'T2', 'T3', 'T4', 'T5', 'T6', 'T7']
 

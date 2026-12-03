@@ -1,5 +1,5 @@
-﻿import type { ActivityLevel, CustomerProfile, Gender, NutritionGoal } from '../account/types'
-import type { Allergen, PackageDetail } from '../catalog/types'
+﻿import type { ActivityLevel,CustomerProfile,Gender,NutritionGoal } from '../account/types'
+import type { Allergen,PackageDetail } from '../catalog/types'
 
 export type TastePreference = 'BALANCED' | 'HIGH_PROTEIN' | 'LOW_CARB' | 'VEGETARIAN'
 

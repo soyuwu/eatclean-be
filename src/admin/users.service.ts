@@ -1,9 +1,11 @@
 import { BadRequestException,ConflictException,Injectable,NotFoundException } from '@nestjs/common'
 import { randomBytes,randomUUID } from 'node:crypto'
-import type { AccountState } from '../account/account.service'
+import type { AccountState } from '../account/account-state'
+import { AccountRepository } from '../account/account.repository'
 import type { RoleCode } from '../account/types'
 import type { Principal } from '../auth/authorization'
-import { OperationsService } from '../operations/operations.service'
+import { SessionRepository } from '../auth/session.repository'
+import { OperationsRepository } from '../operations/operations.repository'
 import type { AdminUserItem } from './catalog-types'
 
 import { hashPassword } from '../auth/credentials'
@@ -16,7 +18,7 @@ export type UserInput=Pick<AdminUserItem,'email'|'full_name'|'phone'|'status'|'r
 
 @Injectable()
 export class UsersService {
-  constructor(private readonly ops:OperationsService){}
+  constructor(private readonly ops: OperationsRepository, private readonly accountRepository: AccountRepository, private readonly sessions: SessionRepository){}
 
   private async save(principal: Principal, id:string|undefined,b:Partial<UserInput>,partial:boolean){
     const actor = principal.id
@@ -27,9 +29,9 @@ export class UsersService {
     try{return await this.ops.update(async (_,client)=>{
       let state:AccountState
       if(id){
-        const {rows}=await client.query('SELECT state FROM accounts WHERE id=$1 FOR UPDATE',[id])
-        if(!rows.length)throw new NotFoundException()
-        state=rows[0].state
+        const found = await this.accountRepository.lockById(client, id)
+        if (!found) throw new NotFoundException()
+        state = found
       }else{
         state={user:{id:accountId,email:'',full_name:'',role_id:'customer',phone:null,status:'ACTIVE'},
           role:{id:'customer',code:'CUSTOMER',name:roles.CUSTOMER},customer_profile:{id:randomUUID(),user_id:accountId,
@@ -38,9 +40,9 @@ export class UsersService {
       if(b.role_code){state.role={id:b.role_code.toLowerCase(),code:b.role_code,name:roles[b.role_code]};state.user.role_id=state.role.id}
       if(b.status)state.user.status=b.status
       if(!partial){state.user.email=b.email!.trim().toLowerCase();state.user.full_name=b.full_name!.trim();state.user.phone=b.phone??null}
-      if(id)await client.query('UPDATE accounts SET email=$1,state=$2 WHERE id=$3',[state.user.email,state,id])
-      else await client.query('INSERT INTO accounts(id,email,password_hash,state) VALUES($1,$2,$3,$4)',[accountId,state.user.email,await hashPassword(randomBytes(32).toString('hex')),state])
-      if(id && id!==actor)await client.query('DELETE FROM sessions WHERE account_id=$1',[id])
+      if(id)await this.accountRepository.saveIdentity(client,id,state)
+      else await this.accountRepository.create(client,state,await hashPassword(randomBytes(32).toString('hex')))
+      if(id && id!==actor)await this.sessions.revokeAccount(client,id)
       return userRow(state)
     })}catch(e){if((e as {code?:string}).code==='23505')throw new ConflictException('Email already registered');throw e}
   }

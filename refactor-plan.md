@@ -467,3 +467,5 @@ Produce a separate future plan for database normalization, including migration s
 ## Implementation notes
 
 Phase 1 splits AccountStoreModule from AccountModule. The account HTTP controller consumes CatalogService, while CatalogService reads operations and OperationsService consumes account sessions. Importing only AccountStoreModule in OperationsModule keeps the graph acyclic. SurveyModule owns the TDEE routes.
+
+Phase 5 keeps AccountStoreModule as the shared account transaction boundary. OperationsService, which now only performs storage, becomes OperationsRepository. Dashboard cutoff formerly read demand through the pool during a transaction. The refactor routes that read through the existing PoolClient to avoid splitting a transaction across connections.

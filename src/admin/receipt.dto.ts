@@ -1,5 +1,5 @@
 import { Type } from 'class-transformer'
-import { IsArray, IsNumber, IsObject, IsString, Min, ValidateIf, ValidateNested } from 'class-validator'
+import { IsArray,IsNumber,IsObject,IsString,Min,ValidateIf,ValidateNested } from 'class-validator'
 
 class ReceiptLineDto {
   @IsNumber() @Min(0) received_qty!: number

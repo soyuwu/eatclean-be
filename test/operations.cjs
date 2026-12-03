@@ -134,6 +134,9 @@ async function run() {
     await api(warehouse,'/admin/purchase-orders/'+po.id+'/receive','POST',{is_partial:false,items:po.items.map(i=>({purchase_order_item_id:i.id,received_qty:i.ordered_qty,lot_code:'TEST',expiry_date:'2099-01-01'}))})
     const prod=await api(kitchen,'/admin/production-packing?delivery_date='+date)
     const [lot]=(await inv()).inventory_lots
+    const beforeIssue = await inv()
+    await api(warehouse,'/admin/inventory/issue-fefo','POST',{inventory_lot_id:lot.id,production_batch_id:'missing',qty:0.01},409)
+    assert.deepEqual(await inv(), beforeIssue)
     for(const b of prod.batches){
       await api(warehouse,'/admin/inventory/issue-fefo','POST',{inventory_lot_id:lot.id,production_batch_id:b.id,qty:Number((b.portion_factor*b.planned_portions*0.1).toFixed(3))})
       await api(kitchen,'/admin/production-batches/'+b.id+'/qc','POST',{core_temp_c:4,qc_note:'Test'})
@@ -206,6 +209,26 @@ async function run() {
       await api(care,'/admin/refunds/'+legacy.refunds[0].id+'/approve','POST',undefined,409)
       assert.equal((await api(care,'/admin/refunds')).find(f=>f.id===legacy.refunds[0].id).status,'PENDING')
     } finally { timers.reset() }
+    const operations = app.get(require(path.resolve('dist/operations/operations.repository')).OperationsRepository)
+    const original = await operations.read()
+    const stateForUser = async () => (await pool.query('SELECT state FROM accounts WHERE id=$1', [session.user.id])).rows[0].state
+    const beforeRollback = await stateForUser()
+    await assert.rejects(operations.update(async (state, client) => {
+      state.inventory.suppliers.length = 0
+      await client.query("UPDATE accounts SET state=state || jsonb_build_object('test_marker',true) WHERE id=$1", [session.user.id])
+      throw new Error('forced rollback')
+    }), /forced rollback/)
+    assert.deepEqual(await operations.read(), original)
+    assert.deepEqual(await stateForUser(), beforeRollback)
+    const topics = ['Concurrent A','Concurrent B']
+    await Promise.all(topics.map(topic => api(user,'/consultations','POST',{topic,question:'Question'})))
+    const tickets = await api(user,'/consultations/me')
+    assert.ok(topics.every(topic => tickets.filter(t=>t.topic===topic).length===1))
+    await Promise.all(topics.map(name => api(admin,'/admin/suppliers','POST',{name})))
+    const suppliers = (await inv()).suppliers
+    assert.ok(topics.every(name => suppliers.filter(s=>s.name===name).length===1))
+    assert.equal(pool.waitingCount, 0)
+    assert.equal(pool.idleCount, pool.totalCount)
     console.log('PASS: '+calls+' HTTP checks, including authorization, cutoff, procurement, QC, packing, delivery and consultation')
   } finally {
     if(app)await app.close()

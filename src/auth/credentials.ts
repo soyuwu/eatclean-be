@@ -1,4 +1,4 @@
-import { createHash, randomBytes, scrypt } from 'node:crypto'
+import { createHash,randomBytes,scrypt } from 'node:crypto'
 import { promisify } from 'node:util'
 
 export const deriveKey = promisify(scrypt)

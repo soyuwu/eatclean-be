@@ -1,12 +1,12 @@
-import { validateRequest } from '../validation/request-validation'
-import { SurveyPreferencesDto } from './survey.dto'
 import { BadRequestException,Injectable } from '@nestjs/common'
 import { randomUUID } from 'node:crypto'
 import { AccountService } from '../account/account.service'
 import { profileFields } from '../account/profile-fields'
 import { CatalogService } from '../catalog/catalog.service'
 import { CATALOG_ALLERGENS } from '../catalog/seed'
+import { validateRequest } from '../validation/request-validation'
 import { computeTdeeResult } from './calculator'
+import { SurveyPreferencesDto } from './survey.dto'
 import type { TdeeSurveyInput } from './types'
 
 

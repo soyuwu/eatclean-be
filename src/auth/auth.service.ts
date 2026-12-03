@@ -1,13 +1,14 @@
-import { Injectable, BadRequestException, ConflictException, UnauthorizedException } from '@nestjs/common'
+import { BadRequestException,ConflictException,Injectable,UnauthorizedException } from '@nestjs/common'
 import { randomBytes,randomUUID,timingSafeEqual } from 'node:crypto'
-import { AccountService,type AccountState } from '../account/account.service'
+import type { AccountState } from '../account/account-state'
+import { AccountService } from '../account/account.service'
 import type { LoginRequest,RegisterRequest } from '../account/types'
-import { DatabaseService } from '../database.service'
 import { deriveKey,digest,hashPassword } from './credentials'
+import { SessionRepository } from './session.repository'
 
 @Injectable()
 export class AuthService {
-  constructor(private readonly db: DatabaseService, private readonly accounts: AccountService) {}
+  constructor(private readonly sessions: SessionRepository, private readonly accounts: AccountService) {}
 
   principal(header?: string) {
     return this.accounts.access(header, ({user,role}) => ({id: user.id, role: role.code}))
@@ -27,24 +28,20 @@ export class AuthService {
       addresses: [], allergies: [], survey: null,
     }
     const token = randomBytes(32).toString('hex')
-    const result = await this.db.pool.query(`WITH added AS (
-      INSERT INTO accounts VALUES ($1,$2,$3,$4) ON CONFLICT(email) DO NOTHING RETURNING id
-    ) INSERT INTO sessions(token_hash,account_id) SELECT $5,id FROM added`,
-      [id, email, passwordHash, state, digest(token)])
-    if (!result.rowCount) throw new ConflictException('Email already registered')
+    if (!await this.sessions.register(state, passwordHash, digest(token))) throw new ConflictException('Email already registered')
     return { access_token: token, user: state.user, role: state.role }
   }
 
   async login(body: LoginRequest) {
     if (typeof body?.email !== 'string' || typeof body.password !== 'string' || body.password.length > 256)
       throw new UnauthorizedException()
-    const { rows } = await this.db.pool.query('SELECT password_hash,state FROM accounts WHERE email=$1', [body.email.trim().toLowerCase()])
-    const [salt, hash] = (rows[0]?.password_hash ?? 'missing:' + '0'.repeat(128)).split(':')
+    const account = await this.sessions.credentials(body.email.trim().toLowerCase())
+    const [salt, hash] = (account?.password_hash ?? 'missing:' + '0'.repeat(128)).split(':')
     const key = await deriveKey(body.password, salt, 64) as Buffer
-    if (!timingSafeEqual(key, Buffer.from(hash, 'hex')) || rows[0]?.state.user.status !== 'ACTIVE') throw new UnauthorizedException()
-    const { user, role } = rows[0].state
+    if (!timingSafeEqual(key, Buffer.from(hash, 'hex')) || account?.state.user.status !== 'ACTIVE') throw new UnauthorizedException()
+    const { user, role } = account.state
     const token = randomBytes(32).toString('hex')
-    await this.db.pool.query('INSERT INTO sessions(token_hash,account_id) VALUES($1,$2)', [digest(token), user.id])
+    await this.sessions.issue(digest(token), user.id)
     return { user, role, access_token: token }
   }
 
@@ -53,6 +50,6 @@ export class AuthService {
   }
 
   async logout(header?: string) {
-    if (header?.startsWith('Bearer ')) await this.db.pool.query('DELETE FROM sessions WHERE token_hash=$1', [digest(header.slice(7))])
+    if (header?.startsWith('Bearer ')) await this.sessions.revoke(digest(header.slice(7)))
   }
 }

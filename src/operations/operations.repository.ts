@@ -23,8 +23,8 @@ export interface Operations {
 }
 
 @Injectable()
-export class OperationsService implements OnModuleInit {
-  constructor(readonly db: DatabaseService) {}
+export class OperationsRepository implements OnModuleInit {
+  constructor(private readonly db: DatabaseService) {}
   async onModuleInit() {
     await this.db.pool.query('CREATE TABLE IF NOT EXISTS operations (id integer PRIMARY KEY, data jsonb NOT NULL)')
     const initial: Operations = {inventory:{suppliers:[],purchase_orders:[],stock_movements:[],inventory_lots:[]},
@@ -38,17 +38,11 @@ export class OperationsService implements OnModuleInit {
   }
 
   async update<T>(action: (data: Operations, client: PoolClient) => T | Promise<T>): Promise<T> {
-    const client = await this.db.pool.connect()
-    try {
-      await client.query('BEGIN')
+    return this.db.transaction(async client => {
       const {rows} = await client.query('SELECT data FROM operations WHERE id=1 FOR UPDATE')
       const result = await action(rows[0].data, client)
       await client.query('UPDATE operations SET data=$1 WHERE id=1',[rows[0].data])
-      await client.query('COMMIT')
       return result
-    } catch (error) {
-      await client.query('ROLLBACK')
-      throw error
-    } finally { client.release() }
+    })
   }
 }

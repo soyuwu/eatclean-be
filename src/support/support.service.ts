@@ -1,9 +1,10 @@
-import { validateRequest } from '../validation/request-validation'
-import { ComplaintDto } from './complaint.dto'
 import { BadRequestException,ConflictException,Injectable,NotFoundException } from '@nestjs/common'
 import { randomUUID } from 'node:crypto'
-import { AccountService,AccountState } from '../account/account.service'
+import type { AccountState } from '../account/account-state'
+import { AccountService } from '../account/account.service'
 import { parseIsoDate,toIsoDate } from '../catalog/schedule'
+import { validateRequest } from '../validation/request-validation'
+import { ComplaintDto } from './complaint.dto'
 import type { ComplaintEligibleDelivery,ConsultationTicket,CreateConsultationRequest,SubmitComplaintRequest,SubmitRefundAccountRequest,SupportCaseDetail } from './types'
 
 function eligible(state: AccountState): ComplaintEligibleDelivery[] {

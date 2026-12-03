@@ -1,10 +1,10 @@
 import { BadRequestException,ConflictException,ForbiddenException,Injectable,NotFoundException } from '@nestjs/common'
 import { randomUUID } from 'node:crypto'
 import type { PoolClient } from 'pg'
-import type { AccountState } from '../account/account.service'
+import { AccountRepository } from '../account/account.repository'
 import type { Principal } from '../auth/authorization'
 import { addDays,toIsoDate } from '../catalog/schedule'
-import { Operations,OperationsService } from '../operations/operations.service'
+import { Operations,OperationsRepository } from '../operations/operations.repository'
 import type { DeliveryStatus } from '../orders/types'
 import type { SimulatedWebhookEvent } from './dispatch-types'
 
@@ -26,9 +26,8 @@ function validDate(date:string){
   if(!/^\d{4}-\d{2}-\d{2}$/.test(date)||!Number.isFinite(Date.parse(date))||new Date(date).toISOString().slice(0,10)!==date)throw new BadRequestException('Invalid delivery date')
 }
 
-async function syncDelivery(client:PoolClient,id:string,status:DeliveryStatus, missingIds:string[]=[]){
-  const {rows}=await client.query<{state:AccountState}>('SELECT state FROM accounts WHERE state @> $1::jsonb FOR UPDATE',[JSON.stringify({orders:[{order_deliveries:[{id}]}]})])
-  const account=rows[0]?.state
+async function syncDelivery(accounts: AccountRepository, client:PoolClient,id:string,status:DeliveryStatus, missingIds:string[]=[]){
+  const account = await accounts.lockMatching(client, {orders:[{order_deliveries:[{id}]}]})
   const r=account?.orders?.find(r=>r.order_deliveries.some(d=>d.id===id))
   const d=r?.order_deliveries.find(d=>d.id===id)
   if(!account||!r||!d)throw new NotFoundException('Order delivery missing')
@@ -44,12 +43,12 @@ async function syncDelivery(client:PoolClient,id:string,status:DeliveryStatus, m
       refund_bank_bin:null,refund_account_no:null,refund_account_name:null,handled_by_user_id:null,created_at:new Date().toISOString(),
       resolved_at:null,estimated_refund_amount:status==='FAILED'?d.delivery_fee:items.reduce((n,i)=>n+i.quantity*i.unit_price,0),items,refunds:[]})
   }
-  await client.query('UPDATE accounts SET state=$1 WHERE id=$2',[account,account.user.id])
+  await accounts.save(client, account.user.id, account)
 }
 
 @Injectable()
 export class FulfillmentService {
-  constructor(private readonly ops:OperationsService){}
+  constructor(private readonly ops: OperationsRepository, private readonly accountRepository: AccountRepository){}
 
   async production(date:string) {
     validDate(date)
@@ -111,7 +110,7 @@ export class FulfillmentService {
       row.cold_storage_slot_id=slot.id
       row.delivery_status=rec.delivery_status='PACKED'
       rec.cold_storage_slot_code=slot.code
-      await syncDelivery(client,row.order_delivery_id,'PACKED',row.items.filter(i=>i.is_missing).map(i=>i.order_item_id))
+      await syncDelivery(this.accountRepository, client,row.order_delivery_id,'PACKED',row.items.filter(i=>i.is_missing).map(i=>i.order_item_id))
     })
   }
 
@@ -154,7 +153,7 @@ export class FulfillmentService {
         if(rec.delivery_status!==(b.event==='PICKED_UP'?'PACKED':'OUT_FOR_DELIVERY'))throw new ConflictException()
         row.delivery_status=rec.delivery_status=b.event==='PICKED_UP'?'OUT_FOR_DELIVERY':b.event
         rec.shipment_status=b.event==='PICKED_UP'?'IN_TRANSIT':b.event
-        await syncDelivery(client,row.order_delivery_id,rec.delivery_status)
+        await syncDelivery(this.accountRepository, client,row.order_delivery_id,rec.delivery_status)
       }
       const now=new Date().toISOString()
       rec.events.unshift({id:randomUUID(),shipment_id:rec.shipment_id,external_event_id:randomUUID(),status:b.event,

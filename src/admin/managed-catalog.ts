@@ -1,7 +1,7 @@
-import type { AdminCatalogSystemData } from './catalog-types'
-import type { Operations } from '../operations/operations.service'
-import { buildCatalog, CATALOG_DISHES } from '../catalog/seed'
 import { ADD_ON_PRODUCTS } from '../catalog/add-ons'
+import { buildCatalog,CATALOG_DISHES } from '../catalog/seed'
+import type { Operations } from '../operations/operations.repository'
+import type { AdminCatalogSystemData } from './catalog-types'
 
 export function managedCatalog(state: Operations): AdminCatalogSystemData {
   if (state.catalog) return state.catalog

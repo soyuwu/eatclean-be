@@ -1,6 +1,6 @@
 import { Injectable,ForbiddenException as RoleForbidden } from '@nestjs/common'
 import type { Principal } from '../auth/authorization'
-import { OperationsService } from '../operations/operations.service'
+import { OperationsRepository } from '../operations/operations.repository'
 import * as inventory from './inventory'
 import type { CreateManualPoPayload,CreateSupplierPayload,DiscardLotPayload,IssueFefoPayload,ReceivePoPayload } from './inventory-types'
 
@@ -8,7 +8,7 @@ import type { CreateManualPoPayload,CreateSupplierPayload,DiscardLotPayload,Issu
 
 @Injectable()
 export class InventoryService {
-  constructor(private readonly ops: OperationsService) {}
+  constructor(private readonly ops: OperationsRepository) {}
 
   async overview() {
     return (await this.ops.read()).inventory

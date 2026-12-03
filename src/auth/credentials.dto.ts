@@ -1,5 +1,5 @@
 import { IsString } from 'class-validator'
-import type { LoginRequest, RegisterRequest } from '../account/types'
+import type { LoginRequest,RegisterRequest } from '../account/types'
 
 export class LoginDto implements LoginRequest {
   @IsString() email!: string

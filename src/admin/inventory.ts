@@ -1,20 +1,19 @@
-import { SupplierDto } from './catalog.dto'
-import { validateRequest } from '../validation/request-validation'
-import { ReceiptDto } from './receipt.dto'
-import { BadRequestException, ConflictException } from '@nestjs/common'
+import { BadRequestException,ConflictException } from '@nestjs/common'
 import { randomUUID } from 'node:crypto'
 import { toIsoDate } from '../catalog/schedule'
-import type { Operations } from '../operations/operations.service'
+import type { Operations } from '../operations/operations.repository'
+import { validateRequest } from '../validation/request-validation'
+import { SupplierDto } from './catalog.dto'
 import type {
-  CreateManualPoPayload,
-  CreateSupplierPayload,
-  DiscardLotPayload,
-  IssueFefoPayload,
-  ProcurementInventoryData,
-  PurchaseOrderDetail,
-  ReceivePoPayload,
-  Supplier,
+CreateManualPoPayload,
+CreateSupplierPayload,
+DiscardLotPayload,
+IssueFefoPayload,
+PurchaseOrderDetail,
+ReceivePoPayload,
+Supplier
 } from './inventory-types'
+import { ReceiptDto } from './receipt.dto'
 
 export function approvePurchaseOrder(state: Operations, actor: string, po_id: string): PurchaseOrderDetail {
   const data = state.inventory

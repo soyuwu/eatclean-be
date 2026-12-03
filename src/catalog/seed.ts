@@ -1,12 +1,12 @@
-﻿import { addDays, getMondayOfWeek, toIsoDate } from './schedule'
+﻿import { addDays,getMondayOfWeek,toIsoDate } from './schedule'
 import type {
-  Allergen,
-  DeliveryZone,
-  DishDetail,
-  MealCatalogResponse,
-  MealSlot,
-  PackageDetail,
-  WeeklyMenuDetail,
+Allergen,
+DeliveryZone,
+DishDetail,
+MealCatalogResponse,
+MealSlot,
+PackageDetail,
+WeeklyMenuDetail,
 } from './types'
 
 export const CATALOG_ALLERGENS: Allergen[] = [

@@ -1,4 +1,5 @@
 import { Module } from '@nestjs/common'
+import { AccountStoreModule } from '../account/account-store.module'
 import { AuthModule } from '../auth/auth.module'
 import { OperationsModule } from '../operations/operations.module'
 import { AdminCatalogController } from './admin-catalog.controller'
@@ -9,7 +10,7 @@ import { UsersController } from './users.controller'
 import { UsersService } from './users.service'
 
 @Module({
-  imports: [AuthModule, OperationsModule],
+  imports: [AccountStoreModule, AuthModule, OperationsModule],
   controllers: [UsersController, AdminCatalogController, CareController],
   providers: [UsersService, CareService, AdminCatalogService],
 })

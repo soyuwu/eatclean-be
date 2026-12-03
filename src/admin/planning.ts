@@ -1,10 +1,10 @@
 import { ConflictException } from '@nestjs/common'
 import { randomUUID } from 'node:crypto'
 import type { PoolClient } from 'pg'
-import type { Operations } from '../operations/operations.service'
-import type { PlanningBomResponse, DeliveryDayPlanMaterial } from './planning-types'
-import type { AccountState } from '../account/account.service'
-import { CATALOG_DISHES, CATALOG_ZONES } from '../catalog/seed'
+import { AccountRepository } from '../account/account.repository'
+import { CATALOG_DISHES,CATALOG_ZONES } from '../catalog/seed'
+import type { Operations } from '../operations/operations.repository'
+import type { DeliveryDayPlanMaterial,PlanningBomResponse } from './planning-types'
 import type { ProductionPackingData } from './production-types'
 
 export function materialsFor(plan: PlanningBomResponse, state: Operations) {
@@ -33,7 +33,7 @@ export function materialsFor(plan: PlanningBomResponse, state: Operations) {
   return [...materials.values()]
 }
 
-export async function lockPlan(result: PlanningBomResponse, state: Operations, client: PoolClient) {
+export async function lockPlan(result: PlanningBomResponse, state: Operations, client: PoolClient, accounts: AccountRepository) {
   const {plan}=result
   if(result.missing_recipe_dishes.length) throw new ConflictException('Thiếu công thức định lượng.')
   for(const m of result.materials) {
@@ -65,7 +65,7 @@ export async function lockPlan(result: PlanningBomResponse, state: Operations, c
         shelf_life_days:dish?.shelf_life_days??1,status:'PLANNED',core_temp_c:null,qc_note:null,cooked_at:null,expiry_date:null,material_lots:[]}
     })}
   const dispatch=state.dispatch[plan.delivery_date]=[] as Operations['dispatch'][string]
-  const {rows}=await client.query<{id:string,state:AccountState}>("SELECT id,state FROM accounts WHERE state ? 'orders' ORDER BY id FOR UPDATE")
+  const rows = await accounts.lockWithOrders(client)
   for(const account of rows){
     let changed=false
     for(const r of account.state.orders??[]){
@@ -90,7 +90,7 @@ export async function lockPlan(result: PlanningBomResponse, state: Operations, c
         slot.capacity_bags++
       }
     }
-    if(changed)await client.query('UPDATE accounts SET state=$1 WHERE id=$2',[account.state,account.id])
+    if(changed)await accounts.save(client, account.id, account.state)
   }
   if(dispatch.length!==plan.total_deliveries)throw new ConflictException('Nhu cầu đã thay đổi. Vui lòng tải lại.')
   state.production[plan.delivery_date]=prod

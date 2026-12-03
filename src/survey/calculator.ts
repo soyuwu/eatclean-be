@@ -1,13 +1,13 @@
-﻿import type { ActivityLevel, CustomerProfile, NutritionGoal } from '../account/types'
+﻿import type { ActivityLevel,CustomerProfile,NutritionGoal } from '../account/types'
 import type { PackageDetail } from '../catalog/types'
 import type {
-  BmiCategory,
-  CustomerAllergy,
-  MacroBreakdown,
-  PackageRecommendation,
-  TastePreference,
-  TdeeCalculationResult,
-  TdeeSurveyInput,
+BmiCategory,
+CustomerAllergy,
+MacroBreakdown,
+PackageRecommendation,
+TastePreference,
+TdeeCalculationResult,
+TdeeSurveyInput,
 } from './types'
 
 const ACTIVITY_MULTIPLIERS: Record<ActivityLevel, number> = {

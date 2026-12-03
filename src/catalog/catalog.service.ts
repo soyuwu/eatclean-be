@@ -1,12 +1,12 @@
 import { Injectable,NotFoundException } from '@nestjs/common'
-import { OperationsService } from '../operations/operations.service'
+import { OperationsRepository } from '../operations/operations.repository'
 import { ADD_ON_PRODUCTS,ZONE_DELIVERY_FEES } from './add-ons'
 import { buildCatalog,CATALOG_DISHES,CATALOG_PACKAGES } from './seed'
 import type { DishDetail,MealCatalogResponse,PackageDetail,WeeklyMenuDay } from './types'
 
 @Injectable()
 export class CatalogService {
-  constructor(private readonly ops:OperationsService){}
+  constructor(private readonly ops:OperationsRepository){}
   async snapshot(){
     const state=await this.ops.read()
     const c=state.catalog

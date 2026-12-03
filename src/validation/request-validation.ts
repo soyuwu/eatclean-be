@@ -1,5 +1,5 @@
-import { BadRequestException, ValidationPipe } from '@nestjs/common'
-import { plainToInstance, type ClassConstructor } from 'class-transformer'
+import { BadRequestException,ValidationPipe } from '@nestjs/common'
+import { plainToInstance,type ClassConstructor } from 'class-transformer'
 import { validateSync } from 'class-validator'
 
 export const requestPipe = (error: () => Error) => new ValidationPipe({

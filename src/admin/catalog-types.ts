@@ -1,4 +1,4 @@
-import type { RoleCode, UserStatus } from '../account/types'
+import type { RoleCode,UserStatus } from '../account/types'
 import type { MealSlot } from '../catalog/types'
 
 export interface AdminPackageItem {

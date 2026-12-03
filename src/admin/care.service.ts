@@ -1,9 +1,10 @@
 import { BadRequestException,ConflictException,ForbiddenException,Injectable,NotFoundException } from '@nestjs/common'
 import { randomUUID } from 'node:crypto'
-import type { AccountState } from '../account/account.service'
+import type { AccountState } from '../account/account-state'
+import { AccountRepository } from '../account/account.repository'
 import type { Principal } from '../auth/authorization'
 import { addDays,parseIsoDate,toIsoDate } from '../catalog/schedule'
-import { OperationsService } from '../operations/operations.service'
+import { OperationsRepository } from '../operations/operations.repository'
 import type { CheckoutOrderRecord } from '../orders/types'
 import type { Refund,SupportCaseDetail } from '../support/types'
 
@@ -59,19 +60,19 @@ function newRefund(c:SupportCaseDetail,r:CheckoutOrderRecord){
 
 @Injectable()
 export class CareService {
-  constructor(private readonly ops:OperationsService){}
+  constructor(private readonly ops: OperationsRepository, private readonly accountRepository: AccountRepository){}
 
   private async accounts(){
-    return (await this.ops.db.pool.query<{state:AccountState}>("SELECT state FROM accounts WHERE state ?| array['orders','consultations','cases']")).rows.map(row=>row.state)
+    return this.accountRepository.careAccounts()
   }
 
   private async change<T>(principal: Principal, filter:object,action:(a:AccountState,actor:string)=>T){
     const actor = principal.id
     return this.ops.update(async (_,client)=>{
-      const {rows}=await client.query<{state:AccountState}>('SELECT state FROM accounts WHERE state @> $1::jsonb FOR UPDATE',[JSON.stringify(filter)])
-      if(!rows[0])throw new NotFoundException()
-      const a=rows[0].state,result=action(a,actor)
-      await client.query('UPDATE accounts SET state=$1 WHERE id=$2',[a,a.user.id])
+      const a = await this.accountRepository.lockMatching(client, filter)
+      if (!a) throw new NotFoundException()
+      const result = action(a, actor)
+      await this.accountRepository.save(client, a.user.id, a)
       return result
     })
   }

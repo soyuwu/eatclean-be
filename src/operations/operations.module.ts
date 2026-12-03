@@ -1,10 +1,10 @@
 import { Module } from '@nestjs/common'
 import { DatabaseModule } from '../database.module'
-import { OperationsService } from './operations.service'
+import { OperationsRepository } from './operations.repository'
 
 @Module({
   imports: [DatabaseModule],
-  providers: [OperationsService],
-  exports: [OperationsService],
+  providers: [OperationsRepository],
+  exports: [OperationsRepository],
 })
 export class OperationsModule {}

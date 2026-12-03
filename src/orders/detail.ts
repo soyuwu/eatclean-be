@@ -1,5 +1,5 @@
-﻿import type { DeliveryStatus, Order, OrderDelivery, OrderStatus, Payment } from './types'
-import type { MealSlot } from '../catalog/types'
+﻿import type { MealSlot } from '../catalog/types'
+import type { DeliveryStatus,Order,OrderDelivery,OrderStatus,Payment } from './types'
 
 export type ShipmentStatus =
   | 'BOOKED'
@@ -70,5 +70,5 @@ export interface UpdateDeliveryScheduleRequest {
 
 export type OrderFilterTab = 'ALL' | 'ACTIVE' | 'COMPLETED' | 'CANCELLED'
 
-export type { DeliveryStatus, OrderStatus }
+export type { DeliveryStatus,OrderStatus }
 

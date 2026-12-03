@@ -1,11 +1,11 @@
-import { BadRequestException,ForbiddenException,Injectable } from '@nestjs/common'
+import { BadRequestException,Injectable } from '@nestjs/common'
+import type { PoolClient } from 'pg'
+import { AccountRepository } from './account/account.repository'
 import { lockPlan,materialsFor } from './admin/planning'
 import type { PlanningBomResponse } from './admin/planning-types'
 import { CATALOG_PACKAGES } from './catalog/seed'
 import type { MealSlot } from './catalog/types'
-import { DatabaseService } from './database.service'
-import { Operations,OperationsService } from './operations/operations.service'
-import type { CheckoutOrderRecord } from './orders/types'
+import { Operations,OperationsRepository } from './operations/operations.repository'
 
 interface DishPortion {
   dish_id: string
@@ -23,7 +23,7 @@ const stages = {
 
 @Injectable()
 export class DashboardService {
-  constructor(private readonly db: DatabaseService, private readonly ops: OperationsService) {}
+  constructor(private readonly accounts: AccountRepository, private readonly ops: OperationsRepository) {}
 
   async dashboard(date: string) {
     const result = await this.summary(date)
@@ -38,16 +38,16 @@ export class DashboardService {
   async cutoff(date: string) {
     if ([0,6].includes(new Date(date).getUTCDay())) throw new BadRequestException('Weekend delivery date')
     return this.ops.update(async (state,client) => {
-      const result=await this.planFor(date,state)
+      const result=await this.planFor(date,state,client)
       if(result.plan.status!=='OPEN') return {plan:result.plan,idempotent_skipped:true,message:'Already locked'}
       if(!result.plan.total_deliveries) throw new BadRequestException('No paid deliveries to plan')
-      await lockPlan(result,state,client)
+      await lockPlan(result,state,client,this.accounts)
       return {plan:result.plan,idempotent_skipped:false,message:'Delivery plan locked'}
     })
   }
 
-  private async planFor(date: string,state: Operations): Promise<PlanningBomResponse> {
-    const summary = await this.summary(date)
+  private async planFor(date: string,state: Operations, client?: PoolClient): Promise<PlanningBomResponse> {
+    const summary = await this.summary(date, client)
     if (state.plans[date]) return state.plans[date]
     const id = 'plan-' + date
     const cutoffDay = new Date(Date.parse(date) - 3 * 86400000).toISOString().slice(0, 10)
@@ -72,7 +72,7 @@ export class DashboardService {
     return result
   }
 
-  private async summary(date: string) {
+  private async summary(date: string, client?: PoolClient) {
     const start = new Date(date + 'T00:00:00Z')
     if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || !Number.isFinite(start.getTime()) || start.toISOString().slice(0,10) !== date)
       throw new BadRequestException('Invalid delivery date')
@@ -82,15 +82,11 @@ export class DashboardService {
       return {delivery_date:day,label:day.slice(8)+'/'+day.slice(5,7),total_deliveries:0,total_meals:0}
     })
     const counts = new Map<string,number>()
-    const {rows} = await this.db.pool.query<{record:CheckoutOrderRecord}>(`
-      SELECT record FROM accounts CROSS JOIN LATERAL jsonb_array_elements(state->'orders') AS orders(record)
-      WHERE record->'payment'->>'status'='PAID' AND record->'order'->>'status'<>'CANCELLED'
-      AND EXISTS (SELECT 1 FROM jsonb_array_elements(record->'order_deliveries') AS deliveries(d)
-        WHERE d->>'delivery_date' BETWEEN $1 AND $2)`, [volumes[0].delivery_date,volumes[6].delivery_date])
+    const records = await this.accounts.paidOrders(volumes[0].delivery_date, volumes[6].delivery_date, client)
     const portions = new Map<string, DishPortion>()
     let total = 0
     let revenue = 0
-    for (const {record} of rows) {
+    for (const record of records) {
       for (const delivery of record.order_deliveries) {
         const volume = volumes.find(v => v.delivery_date === delivery.delivery_date)
         if (!volume || delivery.status === 'CANCELLED') continue

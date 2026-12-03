@@ -1,12 +1,12 @@
 import { Module } from '@nestjs/common'
+import { AccountStoreModule } from './account/account-store.module'
 import { AuthModule } from './auth/auth.module'
 import { DashboardController } from './dashboard.controller'
 import { DashboardService } from './dashboard.service'
-import { DatabaseModule } from './database.module'
 import { OperationsModule } from './operations/operations.module'
 
 @Module({
-  imports: [AuthModule, DatabaseModule, OperationsModule],
+  imports: [AccountStoreModule, AuthModule, OperationsModule],
   controllers: [DashboardController],
   providers: [DashboardService],
 })

@@ -1,6 +1,6 @@
 import { BadRequestException,Injectable } from '@nestjs/common'
-import type { AccountState } from '../account/account.service'
-import { OperationsService } from '../operations/operations.service'
+import { AccountRepository } from '../account/account.repository'
+import { OperationsRepository } from '../operations/operations.repository'
 import * as actions from './catalog-actions'
 import type { AdminCatalogSystemData,RecipeItemRow } from './catalog-types'
 import { managedCatalog } from './managed-catalog'
@@ -9,7 +9,7 @@ import { managedCatalog } from './managed-catalog'
 
 @Injectable()
 export class AdminCatalogService {
-  constructor(private readonly ops: OperationsService) {}
+  constructor(private readonly ops: OperationsRepository, private readonly accountRepository: AccountRepository) {}
 
   private async edit<T>(apply:(catalog:AdminCatalogSystemData)=>T){
     return this.ops.update(s=>{
@@ -23,7 +23,7 @@ export class AdminCatalogService {
 
   async list() {
     const catalog=managedCatalog(await this.ops.read())
-    const {rows}=await this.ops.db.pool.query<Pick<AccountState,'user'|'role'>>("SELECT state->'user' AS \"user\",state->'role' AS role FROM accounts ORDER BY email")
+    const rows = await this.accountRepository.identities()
     return {...catalog,users:rows.map(({user,role})=>({...user,role_code:role.code,role_name:role.name}))}
   }
 

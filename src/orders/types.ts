@@ -1,4 +1,4 @@
-﻿import type { DishDetail, MealSlot } from '../catalog/types'
+﻿import type { DishDetail,MealSlot } from '../catalog/types'
 
 export type OrderStatus = 'PLACED' | 'CONFIRMED' | 'IN_FULFILLMENT' | 'COMPLETED' | 'CANCELLED'
 
