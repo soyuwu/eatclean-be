@@ -1,3 +1,5 @@
+import { validateRequest } from '../validation/request-validation'
+import { OrderShippingDto, OrderLinesDto } from './order.dto'
 import { BadRequestException,ConflictException,ForbiddenException,Injectable,NotFoundException } from '@nestjs/common'
 import { randomUUID } from 'node:crypto'
 import { AccountService,AccountState } from '../account/account.service'
@@ -38,9 +40,8 @@ export class OrdersService {
     const fee=(await this.catalog.quote(b.delivery_zone_id)).delivery_fee_per_day
     return this.accounts.access(h,state => {
       const pkg = catalog.packages.find(p => p.id === b.package_id)
-      if (!pkg || !Array.isArray(b.delivery_dates) || b.delivery_dates.length !== 5 ||
-        !Array.isArray(b.items) || !Number.isInteger(b.custom_count) || b.custom_count < 0 || b.custom_count > 3 ||
-        ![b.ship_to_name,b.ship_to_address,b.ship_to_phone].every(v => typeof v === 'string' && v.trim())) throw new BadRequestException()
+      if (!pkg) throw new BadRequestException()
+      validateRequest(OrderShippingDto, b)
       const schedule = this.schedule(b.delivery_dates[0],catalog.weekly_menus)
       if (schedule.some((d,i) => d.delivery_date !== b.delivery_dates[i])) throw new BadRequestException('Invalid schedule')
       const id = randomUUID()
@@ -48,9 +49,9 @@ export class OrdersService {
       const now = new Date().toISOString()
       const used = new Set<string>()
       let amount = pkg.price + fee * 5
+      validateRequest(OrderLinesDto, {items: b.items})
       const items = b.items.map(item => {
-        if (!Number.isInteger(item.quantity) || item.quantity < 1 || item.quantity > 99 ||
-          !schedule.some(d => d.day_sequence === item.day_sequence) || !pkg.meal_slots.some(s => s.meal_slot === item.meal_slot)) throw new BadRequestException()
+        if (!schedule.some(d => d.day_sequence === item.day_sequence) || !pkg.meal_slots.some(s => s.meal_slot === item.meal_slot)) throw new BadRequestException()
         const common = {id:randomUUID(),order_id:id,day_sequence:item.day_sequence,meal_slot:item.meal_slot,item_type:item.item_type,quantity:item.quantity}
         if (item.item_type === 'ADDON') {
           const product = addons.find(p => p.id === item.add_on_product_id)

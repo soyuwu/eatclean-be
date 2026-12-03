@@ -1,18 +1,19 @@
-import { Body,Controller,Get,Headers,HttpCode,Post,Res } from '@nestjs/common'
-import type { LoginRequest,RegisterRequest } from '../account/types'
+import { BadRequestException,Body,Controller,Get,Headers,HttpCode,Post,Res,UnauthorizedException } from '@nestjs/common'
+import { requestPipe } from '../validation/request-validation'
 import { AuthService } from './auth.service'
+import { LoginDto,RegisterDto } from './credentials.dto'
 
 @Controller()
 export class AuthController {
   constructor(private readonly service: AuthService) {}
 
   @Post('auth/register')
-  register(@Body() body: RegisterRequest) {
+  register(@Body(requestPipe(() => new BadRequestException('Invalid registration'))) body: RegisterDto) {
     return this.service.register(body)
   }
 
   @Post('auth/login')
-  login(@Body() body: LoginRequest) {
+  login(@Body(requestPipe(() => new UnauthorizedException())) body: LoginDto) {
     return this.service.login(body)
   }
 

@@ -1,3 +1,6 @@
+import { CatalogNameDto, PackageNameDto } from './catalog.dto'
+import { validateRequest } from '../validation/request-validation'
+import { RecipeDto } from './recipe.dto'
 import { BadRequestException, NotFoundException } from '@nestjs/common'
 import { randomUUID } from 'node:crypto'
 import { addDays,toIsoDate } from '../catalog/schedule'
@@ -18,7 +21,8 @@ export interface UpsertAdminPackagePayload {
 }
 
 export function upsertAdminPackage(data: AdminCatalogSystemData, payload: UpsertAdminPackagePayload,): AdminPackageItem {
-  if (!payload.name?.trim() || !payload.code?.trim() || !Number.isFinite(payload.price) || payload.price < 0 || !Number.isFinite(payload.portion_factor) || payload.portion_factor <= 0 || !['ACTIVE','INACTIVE'].includes(payload.status)) throw new BadRequestException('Invalid package')
+  validateRequest(PackageNameDto, payload, 'Invalid package')
+  if ( !Number.isFinite(payload.price) || payload.price < 0 || !Number.isFinite(payload.portion_factor) || payload.portion_factor <= 0 || !['ACTIVE','INACTIVE'].includes(payload.status)) throw new BadRequestException('Invalid package')
 
   const codeUpper = payload.code.trim().toUpperCase()
   if (payload.id) {
@@ -61,7 +65,8 @@ export interface UpsertAdminAddOnPayload {
 }
 
 export function upsertAdminAddOn(data: AdminCatalogSystemData, payload: UpsertAdminAddOnPayload): AdminAddOnItem {
-  if (!payload.name?.trim() || !Number.isFinite(payload.price) || payload.price < 0 || typeof payload.is_active !== 'boolean') throw new BadRequestException('Invalid add-on')
+  validateRequest(CatalogNameDto, payload, 'Invalid add-on')
+  if (!Number.isFinite(payload.price) || payload.price < 0 || typeof payload.is_active !== 'boolean') throw new BadRequestException('Invalid add-on')
 
   if (payload.id) {
     const target = data.add_on_products.find((a) => a.id === payload.id)
@@ -96,7 +101,8 @@ export interface UpsertAdminDishPayload {
 }
 
 export function upsertAdminDish(data: AdminCatalogSystemData, payload: UpsertAdminDishPayload): AdminDishItem {
-  if (!payload.name?.trim() || !Array.isArray(payload.allergen_names) || ![payload.kcal,payload.protein_g,payload.carb_g,payload.fat_g,payload.shelf_life_days].every(n=>Number.isFinite(n) && n>=0)) throw new BadRequestException('Invalid dish')
+  validateRequest(CatalogNameDto, payload, 'Invalid dish')
+  if (!Array.isArray(payload.allergen_names) || ![payload.kcal,payload.protein_g,payload.carb_g,payload.fat_g,payload.shelf_life_days].every(n=>Number.isFinite(n) && n>=0)) throw new BadRequestException('Invalid dish')
 
   if (payload.id) {
     const target = data.dishes.find((d) => d.id === payload.id)
@@ -131,7 +137,8 @@ export function upsertAdminDish(data: AdminCatalogSystemData, payload: UpsertAdm
 
 export function saveDishRecipe(data: AdminCatalogSystemData, dish_id: string,
   recipe_items: RecipeItemRow[],): void {
-  if (!Array.isArray(recipe_items) || recipe_items.some(i=>!i.ingredient_id || !i.ingredient_name?.trim() || !i.unit?.trim() || !Number.isFinite(i.qty_per_portion) || i.qty_per_portion<=0)) throw new BadRequestException('Invalid recipe')
+  validateRequest(RecipeDto, {recipe_items}, 'Invalid recipe')
+  if (recipe_items.some(item => !item.ingredient_id)) throw new BadRequestException('Invalid recipe')
 
   const dish = data.dishes.find((d) => d.id === dish_id)
   if (!dish) throw new BadRequestException('Không tìm thấy món ăn.')
@@ -173,7 +180,7 @@ function findMenuDishViolations(
 }
 
 export function upsertWeeklyMenu(data: AdminCatalogSystemData, payload: UpsertWeeklyMenuPayload,): AdminWeeklyMenuItem {
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(payload.week_start_date) || new Date(payload.week_start_date).getUTCDay()!==1 || !payload.slot_dish_map || Object.values(payload.slot_dish_map).some(id=>!data.dishes.some(d=>d.id===id))) throw new BadRequestException('Invalid menu')
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(payload.week_start_date) || new Date(payload.week_start_date).getUTCDay()!==1 || typeof payload.week_label !== 'string' || !payload.slot_dish_map || Object.values(payload.slot_dish_map).some(id=>!data.dishes.some(d=>d.id===id))) throw new BadRequestException('Invalid menu')
 
   const [y, m, d] = payload.week_start_date.split('-').map(Number)
   const startDate = new Date(y, (m || 1) - 1, d || 1)

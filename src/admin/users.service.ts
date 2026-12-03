@@ -20,7 +20,7 @@ export class UsersService {
 
   private async save(principal: Principal, id:string|undefined,b:Partial<UserInput>,partial:boolean){
     const actor = principal.id
-    if(!partial && (typeof b.email!=='string'||!/^\S+@\S+\.\S+$/.test(b.email.trim())||!b.full_name?.trim()||!b.role_code||!b.status))throw new BadRequestException()
+    if(!partial && (typeof b.email!=='string'||!/^\S+@\S+\.\S+$/.test(b.email.trim())||typeof b.full_name !== 'string'||!b.full_name.trim()||!b.role_code||!b.status))throw new BadRequestException()
     if((b.role_code!==undefined&&!Object.hasOwn(roles,b.role_code))||(b.status!==undefined&&!['ACTIVE','LOCKED','DEACTIVATED'].includes(b.status)))throw new BadRequestException()
     if(id===actor && ((b.role_code&&b.role_code!=='ADMIN')||(b.status&&b.status!=='ACTIVE')))throw new ConflictException('Cannot disable your current admin account')
     const accountId=id??randomUUID()

@@ -1,3 +1,5 @@
+import { validateRequest } from '../validation/request-validation'
+import { SurveyPreferencesDto } from './survey.dto'
 import { BadRequestException,Injectable } from '@nestjs/common'
 import { randomUUID } from 'node:crypto'
 import { AccountService } from '../account/account.service'
@@ -23,8 +25,8 @@ export class SurveyService {
   async calculate(h: string, input: TdeeSurveyInput) {
     const packages = await this.catalogService.getPackages(false)
     const fields = profileFields(input)
-    if (Object.values(fields).includes(null) || !['BALANCED','HIGH_PROTEIN','LOW_CARB','VEGETARIAN'].includes(input.taste_preference)
-      || !Array.isArray(input.allergen_ids) || !input.allergen_ids.every(id => CATALOG_ALLERGENS.some(a => a.id === id))) throw new BadRequestException()
+    validateRequest(SurveyPreferencesDto, input)
+    if (Object.values(fields).includes(null) || !input.allergen_ids.every(id => CATALOG_ALLERGENS.some(a => a.id === id))) throw new BadRequestException()
     if (!h) return computeTdeeResult(input,packages,null,[])
     return this.accounts.access(h,s => {
       const profile = Object.assign(s.customer_profile!,fields)

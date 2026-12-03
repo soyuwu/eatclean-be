@@ -1,3 +1,5 @@
+import { validateRequest } from '../validation/request-validation'
+import { ComplaintDto } from './complaint.dto'
 import { BadRequestException,ConflictException,Injectable,NotFoundException } from '@nestjs/common'
 import { randomUUID } from 'node:crypto'
 import { AccountService,AccountState } from '../account/account.service'
@@ -56,8 +58,9 @@ export class SupportService {
       const d = eligible(s).find(d => d.order_delivery_id === b.order_delivery_id && d.order_id === b.order_id)
       if (!d) throw new NotFoundException()
       if (d.has_open_complaint) throw new ConflictException()
+      validateRequest(ComplaintDto, {items: b.items, description: b.description})
       if (!['MISSING_ITEM','WRONG_ITEM','DAMAGED','QUALITY','OTHER'].includes(b.reason_code) ||
-        !b.description?.trim() || !b.image_url || !Array.isArray(b.items) || !b.items.length ||
+        !b.image_url ||
         new Set(b.items.map(i => i.order_item_id)).size !== b.items.length) throw new BadRequestException()
       const id = randomUUID()
       const items = b.items.map(i => {

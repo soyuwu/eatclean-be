@@ -1,3 +1,6 @@
+import { SupplierDto } from './catalog.dto'
+import { validateRequest } from '../validation/request-validation'
+import { ReceiptDto } from './receipt.dto'
 import { BadRequestException, ConflictException } from '@nestjs/common'
 import { randomUUID } from 'node:crypto'
 import { toIsoDate } from '../catalog/schedule'
@@ -54,7 +57,8 @@ export function sendPurchaseOrderToSupplier(state: Operations, actor: string, po
 }
 
 export function receivePurchaseOrderGoods(state: Operations, actor: string, payload: ReceivePoPayload,): PurchaseOrderDetail {
-  if (!Array.isArray(payload.items) || payload.items.some(i => !Number.isFinite(i.received_qty) || i.received_qty < 0) || new Set(payload.items.map(i=>i.purchase_order_item_id)).size !== payload.items.length) throw new BadRequestException('Invalid receipt')
+  validateRequest(ReceiptDto, {items: payload.items}, 'Invalid receipt')
+  if (new Set(payload.items.map(i=>i.purchase_order_item_id)).size !== payload.items.length) throw new BadRequestException('Invalid receipt')
   const data = state.inventory
   const targetPo = data.purchase_orders.find((p) => p.id === payload.purchase_order_id)
   if (!targetPo) throw new BadRequestException('Không tìm thấy đơn mua hàng.')
@@ -266,7 +270,7 @@ export function discardInventoryLot(state: Operations, actor: string, payload: D
 }
 
 export function createManualPurchaseOrder(state: Operations, actor: string, payload: CreateManualPoPayload,): PurchaseOrderDetail {
-  if (!Number.isFinite(payload.unit_price) || payload.unit_price < 0 || !Number.isFinite(payload.ordered_qty) || payload.ordered_qty <= 0 || !payload.ingredient_name?.trim() || !payload.unit?.trim() || !['FRESH','DRY_PACKAGING'].includes(payload.po_type) || !/^\d{4}-\d{2}-\d{2}$/.test(payload.expected_date) || state.inventory.paused_supplier_ids?.includes(payload.supplier_id)) throw new BadRequestException('Invalid purchase order')
+  if (!Number.isFinite(payload.unit_price) || payload.unit_price < 0 || !Number.isFinite(payload.ordered_qty) || payload.ordered_qty <= 0 || typeof payload.ingredient_name !== 'string' || !payload.ingredient_name.trim() || typeof payload.unit !== 'string' || !payload.unit.trim() || !['FRESH','DRY_PACKAGING'].includes(payload.po_type) || !/^\d{4}-\d{2}-\d{2}$/.test(payload.expected_date) || state.inventory.paused_supplier_ids?.includes(payload.supplier_id)) throw new BadRequestException('Invalid purchase order')
   const data = state.inventory
   const sup = data.suppliers.find((s) => s.id === payload.supplier_id)
   if (!sup) throw new BadRequestException('Không tìm thấy nhà cung cấp.')
@@ -309,7 +313,7 @@ export function createManualPurchaseOrder(state: Operations, actor: string, payl
 }
 
 export function createSupplier(state: Operations, actor: string, payload: CreateSupplierPayload): Supplier {
-  if (typeof payload.name !== 'string' || !payload.name.trim()) throw new BadRequestException('Missing supplier name')
+  validateRequest(SupplierDto, payload, 'Missing supplier name')
   const data = state.inventory
   if (payload.id) {
     const target = data.suppliers.find((s) => s.id === payload.id)

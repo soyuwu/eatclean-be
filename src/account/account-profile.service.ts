@@ -17,7 +17,7 @@ export class AccountProfileService {
   }
 
   update(header: string, body: UpdateUserProfileRequest) {
-    if (!body.full_name?.trim() || (body.phone !== null && typeof body.phone !== 'string')) throw new BadRequestException()
+    if (typeof body.full_name !== 'string' || !body.full_name.trim() || (body.phone !== null && typeof body.phone !== 'string')) throw new BadRequestException()
     return this.accounts.access(header, state => Object.assign(state.user, {full_name:body.full_name.trim(), phone:body.phone}), true)
   }
 

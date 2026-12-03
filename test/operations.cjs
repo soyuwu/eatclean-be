@@ -79,6 +79,14 @@ async function run() {
     const items=days.flatMap(d=>pkg.meal_slots.flatMap(s=>Array.from({length:s.dish_count},(_,i)=>({day_sequence:d.day_sequence,meal_slot:s.meal_slot,slot_index:i+1,item_type:'DISH',dish_id:dish.id,quantity:1}))))
     const order=await api(user,'/orders','POST',{package_id:pkg.id,delivery_zone_id:catalog.delivery_zones[0].id,ship_to_name:'Test',ship_to_address:'Test',ship_to_phone:'0900000000',custom_count:0,delivery_dates:days.map(d=>d.delivery_date),items})
     const code=order.order.order_code
+    const malformedOrder = {...order.order, delivery_dates:days.map(d=>d.delivery_date), items:[null]}
+    await api(user, '/orders', 'POST', malformedOrder, 400)
+    await api('', '/orders', 'POST', malformedOrder, 401)
+    await api(user, '/orders/'+code+'/delivery-schedule', 'PATCH', {start_delivery_date:'2026-02-30'}, 400)
+    await api(admin, '/admin/dishes/'+dish.id+'/recipe', 'PUT', {recipe_items:[null]}, 400)
+    await api(user, '/admin/dishes/'+dish.id+'/recipe', 'PUT', {recipe_items:[null]}, 403)
+    await api('', '/auth/register', 'POST', {...credentials,full_name:5}, 400)
+    await api('', '/auth/login', 'POST', {email:5,password:5}, 401)
     await api(warehouse, '/orders/'+code, 'GET', undefined, 404)
     const quoted=await api('', '/shipping/quote?delivery_zone_id='+catalog.delivery_zones[0].id)
     assert.equal(order.payment.amount,pkg.price+quoted.total_delivery_fee)
@@ -122,6 +130,7 @@ async function run() {
     assert.equal(po.items.length,1)
     await api(admin,'/admin/purchase-orders/'+po.id+'/approve','POST')
     await api(warehouse,'/admin/purchase-orders/'+po.id+'/send','POST')
+    await api(warehouse,'/admin/purchase-orders/'+po.id+'/receive','POST',{items:[null]},400)
     await api(warehouse,'/admin/purchase-orders/'+po.id+'/receive','POST',{is_partial:false,items:po.items.map(i=>({purchase_order_item_id:i.id,received_qty:i.ordered_qty,lot_code:'TEST',expiry_date:'2099-01-01'}))})
     const prod=await api(kitchen,'/admin/production-packing?delivery_date='+date)
     const [lot]=(await inv()).inventory_lots
