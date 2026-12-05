@@ -1,34 +1,31 @@
-import { Injectable, OnApplicationShutdown } from '@nestjs/common'
-import { Pool, type PoolClient } from 'pg'
+import { ConflictException, BadRequestException, Injectable } from '@nestjs/common'
+import { DataSource, EntityManager } from 'typeorm'
 
 @Injectable()
-export class DatabaseService implements OnApplicationShutdown {
-  readonly pool = new Pool({ connectionTimeoutMillis: 2000, statement_timeout: 2000 })
+export class DatabaseService {
+  constructor(readonly source: DataSource) {}
 
-  constructor() {
-    this.pool.on('error', (error: Error) => console.error('Idle PostgreSQL connection', error.message))
-  }
-
-  async transaction<T>(work: (client: PoolClient) => Promise<T>): Promise<T> {
-    const client = await this.pool.connect()
+  async transaction<T>(work: (manager: EntityManager) => Promise<T>) {
     try {
-      await client.query('BEGIN')
-      const result = await work(client)
-      await client.query('COMMIT')
-      return result
+      return await this.source.transaction(work)
     } catch (error) {
-      await client.query('ROLLBACK')
+      const code = (error as { code?: string }).code
+      if (code === '23505' || code === '23503') throw new ConflictException('Conflicting record')
+      if (code === '23514' || code === '22008' || code === '22007' || code === '22003')
+        throw new BadRequestException('Invalid record')
       throw error
-    } finally {
-      client.release()
     }
   }
 
-  async checkConnection(): Promise<void> {
-    await this.pool.query('SELECT 1')
+  // The original operations lock serialized cutoff, warehouse and fulfillment writers.
+  async operationsTransaction<T>(work: (manager: EntityManager) => Promise<T>) {
+    return this.transaction(async (manager) => {
+      await manager.query('SELECT pg_advisory_xact_lock(312, 2)')
+      return work(manager)
+    })
   }
 
-  async onApplicationShutdown(): Promise<void> {
-    await this.pool.end()
+  async checkConnection() {
+    await this.source.query('SELECT 1')
   }
 }

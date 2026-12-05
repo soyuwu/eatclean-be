@@ -1,28 +1,34 @@
 import { Injectable, NotFoundException } from '@nestjs/common'
-import { OperationsRepository } from '../operations/operations.repository'
-import { ADD_ON_PRODUCTS, ZONE_DELIVERY_FEES } from './add-ons'
-import { buildCatalog, CATALOG_DISHES, CATALOG_PACKAGES } from './seed'
+import type { EntityManager } from 'typeorm'
+import { CatalogRepository } from './catalog.repository'
+import { ADD_ON_PRODUCTS } from './add-ons'
+import { CATALOG_DISHES, CATALOG_PACKAGES } from './seed'
 import type { DishDetail, MealCatalogResponse, PackageDetail, WeeklyMenuDay } from './types'
 
 @Injectable()
 export class CatalogService {
-  constructor(private readonly ops: OperationsRepository) {}
-  async snapshot() {
-    const state = await this.ops.read()
-    const c = state.catalog
-    const base = buildCatalog()
-    if (!c) return { catalog: base, dishes: CATALOG_DISHES, addons: ADD_ON_PRODUCTS }
+  constructor(private readonly repository: CatalogRepository) {}
+  async snapshot(manager?: EntityManager) {
+    const c = await this.repository.read(manager)
+    const allergens = await this.repository.allergens(manager)
     const dishes: DishDetail[] = c.dishes
       .filter((d) => d.is_active)
       .map((d) => {
         const ref = CATALOG_DISHES.find((i) => i.id === d.id)
         return {
-          ...d,
+          id: d.id,
+          name: d.name,
+          kcal: d.kcal,
+          protein_g: d.protein_g,
+          carb_g: d.carb_g,
+          fat_g: d.fat_g,
+          shelf_life_days: d.shelf_life_days,
+          is_active: d.is_active,
           image_url: ref?.image_url ?? '/images/hero-meal.jpg',
           description: ref?.description ?? '',
           tags: ref?.tags ?? [],
           allergens: d.allergen_names.map(
-            (name) => base.allergens.find((a) => a.name === name) ?? { id: name, name },
+            (name) => allergens.find((a) => a.name === name) ?? { id: name, name },
           ),
         }
       })
@@ -39,11 +45,15 @@ export class CatalogService {
           category: ref?.category ?? 'MAINTAIN',
           is_featured: ref?.is_featured ?? false,
           total_meals: p.meal_slots.reduce((n, s) => n + 5 * s.dish_count, 0),
-          meal_slots: p.meal_slots.map((s) => ({ ...s, id: p.id + '-' + s.meal_slot, package_id: p.id })),
+          meal_slots: p.meal_slots.map((s) => ({
+            ...s,
+            id: (s as { id?: string }).id ?? p.id + '-' + s.meal_slot,
+            package_id: p.id,
+          })),
         }
       })
     const catalog: MealCatalogResponse = {
-      ...base,
+      allergens,
       packages,
       delivery_zones: c.delivery_zones.filter((z) => z.is_active),
       weekly_menus: c.weekly_menus
@@ -73,9 +83,9 @@ export class CatalogService {
     const addons = c.add_on_products
       .filter((p) => p.is_active)
       .map((p) => ({
-        ...ADD_ON_PRODUCTS.find((a) => a.id === p.id),
         unit_label: 'Suất',
         image_url: '/images/addon-juice.jpg',
+        ...ADD_ON_PRODUCTS.find((a) => a.id === p.id),
         ...p,
       }))
     return { catalog, dishes, addons }
@@ -92,10 +102,9 @@ export class CatalogService {
   async getAddOns() {
     return (await this.snapshot()).addons
   }
-  async quote(zoneId: string) {
-    const fee = ZONE_DELIVERY_FEES[zoneId]
-    if (fee === undefined || !(await this.getZones()).some((z) => z.id === zoneId))
-      throw new NotFoundException('Unknown delivery zone')
+  async quote(zoneId: string, manager?: EntityManager) {
+    const fee = await this.repository.fee(zoneId, manager)
+    if (fee === undefined) throw new NotFoundException('Unknown delivery zone')
     return { delivery_fee_per_day: fee, total_delivery_fee: fee * 5 }
   }
 }

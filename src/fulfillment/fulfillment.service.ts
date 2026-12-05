@@ -6,28 +6,24 @@ import {
   NotFoundException,
 } from '@nestjs/common'
 import { randomUUID } from 'node:crypto'
-import type { PoolClient } from 'pg'
+import type { EntityManager } from 'typeorm'
 import { AccountRepository } from '../account/account.repository'
 import type { Principal } from '../auth/authorization'
 import { addDays, toIsoDate } from '../catalog/schedule'
-import { Operations, OperationsRepository } from '../operations/operations.repository'
+import { FulfillmentRepository, type FulfillmentDay } from './production.repository'
 import type { DeliveryStatus } from '../orders/types'
 import type { SimulatedWebhookEvent } from './dispatch-types'
 
-function packing(s: Operations, id: string) {
-  for (const day of Object.values(s.production)) {
-    const row = day.packings.find((p) => p.id === id)
-    if (row) return { day, row }
-  }
-  throw new NotFoundException('Packing not found')
+function packing(s: FulfillmentDay, id: string) {
+  const row = s.production.packings.find((p) => p.id === id)
+  if (!row) throw new NotFoundException('Packing not found')
+  return { day: s.production, row }
 }
 
-function batch(s: Operations, id: string) {
-  const b = Object.values(s.production)
-    .flatMap((p) => p.batches)
-    .find((b) => b.id === id)
-  if (!b) throw new NotFoundException('Batch not found')
-  return b
+function batch(s: FulfillmentDay, id: string) {
+  const row = s.production.batches.find((b) => b.id === id)
+  if (!row) throw new NotFoundException('Batch not found')
+  return row
 }
 
 function validDate(date: string) {
@@ -41,15 +37,16 @@ function validDate(date: string) {
 
 async function syncDelivery(
   accounts: AccountRepository,
-  client: PoolClient,
+  client: EntityManager,
   id: string,
   status: DeliveryStatus,
   missingIds: string[] = [],
 ) {
-  const account = await accounts.lockMatching(client, { orders: [{ order_deliveries: [{ id }] }] })
+  const account = await accounts.lockMatching(client, { kind: 'delivery', id })
   const r = account?.orders?.find((r) => r.order_deliveries.some((d) => d.id === id))
   const d = r?.order_deliveries.find((d) => d.id === id)
   if (!account || !r || !d) throw new NotFoundException('Order delivery missing')
+  const original = structuredClone(account)
   d.status = status
   r.order.status = r.order_deliveries.every((d) => d.status === 'DELIVERED') ? 'COMPLETED' : 'IN_FULFILLMENT'
   if (status === 'FAILED' || missingIds.length) {
@@ -90,32 +87,25 @@ async function syncDelivery(
       refunds: [],
     })
   }
-  await accounts.save(client, account.user.id, account)
+  await accounts.save(client, original, account)
 }
 
 @Injectable()
 export class FulfillmentService {
   constructor(
-    private readonly ops: OperationsRepository,
+    private readonly repository: FulfillmentRepository,
     private readonly accountRepository: AccountRepository,
   ) {}
 
   async production(date: string) {
     validDate(date)
-    return (
-      (await this.ops.read()).production[date] ?? {
-        delivery_date: date,
-        batches: [],
-        packings: [],
-        cold_storage_slots: [],
-      }
-    )
+    return (await this.repository.read(date)).production
   }
 
   async qc(id: string, input: { core_temp_c: number; qc_note: string }) {
     if (!Number.isFinite(input.core_temp_c) || typeof input.qc_note !== 'string')
       throw new BadRequestException()
-    return this.ops.update((s) => {
+    return this.repository.edit('batch', id, (s) => {
       const b = batch(s, id)
       if (b.status === 'PORTIONED') throw new ConflictException()
       b.core_temp_c = input.core_temp_c
@@ -135,7 +125,7 @@ export class FulfillmentService {
   }
 
   async portion(id: string) {
-    return this.ops.update((s) => {
+    return this.repository.edit('batch', id, (s) => {
       const b = batch(s, id)
       if (b.status === 'PORTIONED') return
       if (b.status !== 'QC_PASSED' || !b.expiry_date || b.expiry_date < b.delivery_date)
@@ -146,7 +136,7 @@ export class FulfillmentService {
 
   async check(id: string, item: string, mode: string) {
     if (!['CHECK', 'MISSING'].includes(mode)) throw new BadRequestException()
-    return this.ops.update((s) => {
+    return this.repository.edit('packing', id, (s) => {
       const { row } = packing(s, id)
       if (row.packed_at) throw new ConflictException()
       const i = row.items.find((i) => i.id === item)
@@ -163,11 +153,11 @@ export class FulfillmentService {
 
   async complete(principal: Principal, id: string, slotId: string) {
     const actor = principal.id
-    return this.ops.update(async (s, client) => {
+    return this.repository.edit('packing', id, async (s, client) => {
       const { day, row } = packing(s, id)
       if (row.packed_at) return
       const slot = day.cold_storage_slots.find((slot) => slot.id === slotId)
-      const rec = s.dispatch[day.delivery_date]?.find((r) => r.order_delivery_id === row.order_delivery_id)
+      const rec = s.dispatch.find((r) => r.order_delivery_id === row.order_delivery_id)
       for (const item of row.items.filter((i) => i.is_checked)) {
         const matching = day.batches.filter((b) => b.dish_name === item.dish_name)
         if (
@@ -204,13 +194,13 @@ export class FulfillmentService {
 
   async dispatch(date: string) {
     validDate(date)
-    return { delivery_date: date, records: (await this.ops.read()).dispatch[date] ?? [] }
+    return { delivery_date: date, records: (await this.repository.read(date)).dispatch }
   }
 
   async retry(id: string) {
-    return this.ops.update((s) => {
+    return this.repository.edit('packing', id, (s) => {
       const { row } = packing(s, id)
-      const rec = s.dispatch[row.delivery_date]?.find((r) => r.order_delivery_id === id)
+      const rec = s.dispatch.find((r) => r.order_delivery_id === id)
       if (!rec) throw new NotFoundException()
       if (rec.shipment_status === 'BOOKED' && !rec.api_last_error) return
       if (rec.delivery_status === 'DELIVERED' || rec.delivery_status === 'OUT_FOR_DELIVERY')
@@ -228,11 +218,12 @@ export class FulfillmentService {
     if (process.env.ENABLE_CARRIER_SIMULATION !== 'true')
       throw new ForbiddenException('Carrier simulation disabled')
     if (!['PICKED_UP', 'DELIVERED', 'FAILED', 'CANCELLED'].includes(b.event)) throw new BadRequestException()
-    return this.ops.update(async (s, client) => {
+    return this.repository.edit('packing', b.order_delivery_id, async (s, client) => {
       const { row } = packing(s, b.order_delivery_id)
-      const rec = s.dispatch[row.delivery_date]?.find((r) => r.order_delivery_id === row.order_delivery_id)
+      const rec = s.dispatch.find((r) => r.order_delivery_id === row.order_delivery_id)
       if (!rec?.shipment_id) throw new NotFoundException()
       if (rec.events[0]?.status === b.event) return { message: 'Đã ghi nhận sự kiện.' }
+      const eventShipmentId=rec.shipment_id
       if (b.event === 'CANCELLED') {
         if (!['PLANNED', 'PACKED'].includes(rec.delivery_status)) throw new ConflictException()
         rec.rebooked_from_tracking_code = rec.tracking_code
@@ -249,7 +240,7 @@ export class FulfillmentService {
       const now = new Date().toISOString()
       rec.events.unshift({
         id: randomUUID(),
-        shipment_id: rec.shipment_id,
+        shipment_id: eventShipmentId,
         external_event_id: randomUUID(),
         status: b.event,
         raw_payload: JSON.stringify({ event: b.event }),

@@ -1,6 +1,6 @@
 import { BadRequestException, ConflictException, Injectable, UnauthorizedException } from '@nestjs/common'
 import { randomBytes, randomUUID, timingSafeEqual } from 'node:crypto'
-import type { AccountState } from '../account/account-state'
+import type { AccountView } from '../account/account-view'
 import { AccountService } from '../account/account.service'
 import type { LoginRequest, RegisterRequest } from '../account/types'
 import { deriveKey, digest, hashPassword } from './credentials'
@@ -14,7 +14,7 @@ export class AuthService {
   ) {}
 
   principal(header?: string) {
-    return this.accounts.access(header, ({ user, role }) => ({ id: user.id, role: role.code }))
+    return this.accounts.access('identity',header, ({ user, role }) => ({ id: user.id, role: role.code }))
   }
 
   async register(body: RegisterRequest) {
@@ -31,7 +31,7 @@ export class AuthService {
       throw new BadRequestException('Invalid registration')
     const id = randomUUID()
     const passwordHash = await hashPassword(body.password)
-    const state: AccountState = {
+    const state: AccountView = {
       user: {
         id,
         email,
@@ -71,12 +71,12 @@ export class AuthService {
       throw new UnauthorizedException()
     const { user, role } = account.state
     const token = randomBytes(32).toString('hex')
-    await this.sessions.issue(digest(token), user.id)
+    if (!await this.sessions.issue(digest(token), user.id, account.password_hash)) throw new UnauthorizedException()
     return { user, role, access_token: token }
   }
 
   async me(header: string) {
-    return this.accounts.readOptional(
+    return this.accounts.readOptional('identity',
       header,
       ({ user, role }) => ({ user, role, access_token: header.slice(7) }),
       null,

@@ -22,7 +22,7 @@ export interface UpsertAdminPackagePayload {
 
 export function upsertAdminPackage(data: AdminCatalogSystemData, payload: UpsertAdminPackagePayload,): AdminPackageItem {
   validateRequest(PackageNameDto, payload, 'Invalid package')
-  if ( !Number.isFinite(payload.price) || payload.price < 0 || !Number.isFinite(payload.portion_factor) || payload.portion_factor <= 0 || !['ACTIVE','INACTIVE'].includes(payload.status)) throw new BadRequestException('Invalid package')
+  if ( !Number.isSafeInteger(payload.price) || payload.price > 999999999999 || payload.price < 0 || !Number.isFinite(payload.portion_factor) || payload.portion_factor <= 0 || !['ACTIVE','INACTIVE'].includes(payload.status)) throw new BadRequestException('Invalid package')
 
   const codeUpper = payload.code.trim().toUpperCase()
   if (payload.id) {
@@ -66,7 +66,7 @@ export interface UpsertAdminAddOnPayload {
 
 export function upsertAdminAddOn(data: AdminCatalogSystemData, payload: UpsertAdminAddOnPayload): AdminAddOnItem {
   validateRequest(CatalogNameDto, payload, 'Invalid add-on')
-  if (!Number.isFinite(payload.price) || payload.price < 0 || typeof payload.is_active !== 'boolean') throw new BadRequestException('Invalid add-on')
+  if (!Number.isSafeInteger(payload.price) || payload.price > 999999999999 || payload.price < 0 || typeof payload.is_active !== 'boolean') throw new BadRequestException('Invalid add-on')
 
   if (payload.id) {
     const target = data.add_on_products.find((a) => a.id === payload.id)

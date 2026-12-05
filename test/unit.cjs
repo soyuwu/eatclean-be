@@ -12,7 +12,9 @@ test('the first delivery skips the weekend and a five-day package crosses weeks'
 })
 
 test('public pricing uses current zones and five daily shipping charges', async () => {
-  const catalog = new CatalogService({read: async () => ({})})
+  const {buildCatalog}=require('../dist/catalog/seed')
+  const base=buildCatalog()
+  const catalog = new CatalogService({read:async()=>({...base,weekly_menus:[],dishes:[],add_on_products:[]}),allergens:async()=>base.allergens,fee:async id=>id===base.delivery_zones[0].id?18000:undefined})
   const [zone] = await catalog.getZones()
   const quote = await catalog.quote(zone.id)
   assert.equal(quote.total_delivery_fee, quote.delivery_fee_per_day * 5)
@@ -21,9 +23,9 @@ test('public pricing uses current zones and five daily shipping charges', async 
 
 test('optional session reads return guest data while storage failures propagate', async () => {
   const accounts = new AccountService({withSession: async () => { throw new Error('storage unavailable') }})
-  assert.equal(await accounts.readOptional(undefined, () => 'private', 'guest'), 'guest')
-  assert.equal(await accounts.readOptional('wrong-format', () => 'private', 'guest'), 'guest')
-  await assert.rejects(accounts.readOptional('Bearer opaque', () => 'private', 'guest'), /storage unavailable/)
+  assert.equal(await accounts.readOptional('identity',undefined, () => 'private', 'guest'), 'guest')
+  assert.equal(await accounts.readOptional('identity','wrong-format', () => 'private', 'guest'), 'guest')
+  await assert.rejects(accounts.readOptional('identity','Bearer opaque', () => 'private', 'guest'), /storage unavailable/)
 })
 
 test('password reset sends a fragment token, stores its digest and removes it if delivery fails', async t => {

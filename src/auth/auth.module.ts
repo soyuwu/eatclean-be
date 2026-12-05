@@ -1,3 +1,5 @@
+import { TypeOrmModule } from '@nestjs/typeorm'
+import * as entities from '../database/auth.entities'
 import { Module } from '@nestjs/common'
 import { AccountStoreModule } from '../account/account-store.module'
 import { DatabaseModule } from '../database.module'
@@ -10,7 +12,7 @@ import { PasswordService } from './password.service'
 import { SessionRepository } from './session.repository'
 
 @Module({
-  imports: [AccountStoreModule, DatabaseModule],
+  imports: [TypeOrmModule.forFeature(Object.values(entities)), AccountStoreModule, DatabaseModule],
   controllers: [AuthController, PasswordController],
   providers: [
     SessionRepository,

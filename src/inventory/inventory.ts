@@ -1,7 +1,9 @@
 import { BadRequestException, ConflictException } from '@nestjs/common'
 import { randomUUID } from 'node:crypto'
 import { toIsoDate } from '../catalog/schedule'
-import type { Operations } from '../operations/operations.repository'
+import type { ProcurementInventoryData } from './inventory-types'
+import type { ProductionPackingData } from '../fulfillment/production-types'
+
 import { validateRequest } from '../validation/request-validation'
 import { SupplierDto } from './supplier.dto'
 import type {
@@ -15,7 +17,17 @@ import type {
 } from './inventory-types'
 import { ReceiptDto } from './receipt.dto'
 
-export function approvePurchaseOrder(state: Operations, actor: string, po_id: string): PurchaseOrderDetail {
+interface InventoryWork {
+  inventory: ProcurementInventoryData
+  production?: Record<string, ProductionPackingData>
+  ownReservations?: Map<string, number>
+}
+
+export function approvePurchaseOrder(
+  state: InventoryWork,
+  actor: string,
+  po_id: string,
+): PurchaseOrderDetail {
   const data = state.inventory
   let updated: PurchaseOrderDetail | null = null
   data.purchase_orders = data.purchase_orders.map((po) => {
@@ -35,7 +47,7 @@ export function approvePurchaseOrder(state: Operations, actor: string, po_id: st
   return updated
 }
 
-export function sendPurchaseOrderToSupplier(state: Operations, po_id: string): PurchaseOrderDetail {
+export function sendPurchaseOrderToSupplier(state: InventoryWork, po_id: string): PurchaseOrderDetail {
   const data = state.inventory
   let updated: PurchaseOrderDetail | null = null
   data.purchase_orders = data.purchase_orders.map((po) => {
@@ -56,7 +68,7 @@ export function sendPurchaseOrderToSupplier(state: Operations, po_id: string): P
 }
 
 export function receivePurchaseOrderGoods(
-  state: Operations,
+  state: InventoryWork,
   actor: string,
   payload: ReceivePoPayload,
 ): PurchaseOrderDetail {
@@ -98,25 +110,37 @@ export function receivePurchaseOrderGoods(
     const rec = payload.items.find((i) => i.purchase_order_item_id === item.id)
     if (!rec || rec.received_qty <= 0) return item
 
-    const newLotId = `lot-${randomUUID()}-${item.id}`
-    data.inventory_lots.push({
-      id: newLotId,
-      ingredient_id: item.ingredient_id,
-      ingredient_name: item.ingredient_name,
-      unit: item.unit,
-      purchase_order_item_id: item.id,
-      lot_code: rec.lot_code.trim() || item.default_lot_code,
-      received_qty: rec.received_qty,
-      quantity_on_hand: rec.received_qty,
-      reserved_qty: 0,
-      received_at: nowIso,
-      expiry_date: rec.expiry_date || item.default_expiry_date,
-    })
+    const lotCode = rec.lot_code.trim() || item.default_lot_code
+    const expiry = rec.expiry_date || item.default_expiry_date
+    const existing = data.inventory_lots.find(
+      (l) => l.ingredient_id === item.ingredient_id && l.lot_code === lotCode,
+    )
+    if (existing && (existing.purchase_order_item_id !== item.id || existing.expiry_date !== expiry))
+      throw new ConflictException('Lot code already identifies another receipt source or expiry')
+    const lotId = existing?.id ?? `lot-${randomUUID()}-${item.id}`
+    if (existing) {
+      existing.received_qty = Number((existing.received_qty + rec.received_qty).toFixed(3))
+      existing.quantity_on_hand = Number((existing.quantity_on_hand + rec.received_qty).toFixed(3))
+    } else {
+      data.inventory_lots.push({
+        id: lotId,
+        ingredient_id: item.ingredient_id,
+        ingredient_name: item.ingredient_name,
+        unit: item.unit,
+        purchase_order_item_id: item.id,
+        lot_code: lotCode,
+        received_qty: rec.received_qty,
+        quantity_on_hand: rec.received_qty,
+        reserved_qty: 0,
+        received_at: nowIso,
+        expiry_date: expiry,
+      })
+    }
 
     data.stock_movements.unshift({
       id: `mv-${randomUUID()}-${item.id}`,
-      inventory_lot_id: newLotId,
-      lot_code: rec.lot_code.trim() || item.default_lot_code,
+      inventory_lot_id: lotId,
+      lot_code: lotCode,
       ingredient_name: item.ingredient_name,
       unit: item.unit,
       production_batch_id: null,
@@ -146,7 +170,7 @@ export function receivePurchaseOrderGoods(
 }
 
 export function resolvePoShortage(
-  state: Operations,
+  state: InventoryWork,
   actor: string,
   po_id: string,
   strategy: 'EMERGENCY_PO' | 'SHORTAGE_P6',
@@ -200,7 +224,7 @@ export function resolvePoShortage(
   return updated
 }
 
-export function issueFefoToKitchen(state: Operations, actor: string, payload: IssueFefoPayload): void {
+export function issueFefoToKitchen(state: InventoryWork, actor: string, payload: IssueFefoPayload): void {
   if (!Number.isFinite(payload.qty)) throw new BadRequestException('Invalid quantity')
   const data = state.inventory
   const lot = data.inventory_lots.find((l) => l.id === payload.inventory_lot_id)
@@ -220,8 +244,11 @@ export function issueFefoToKitchen(state: Operations, actor: string, payload: Is
     )
   }
 
+  const own = state.ownReservations?.get(lot.id) ?? 0
+  if (payload.qty > Number((lot.quantity_on_hand - lot.reserved_qty + own).toFixed(3)))
+    throw new ConflictException('Stock is reserved for another delivery plan')
   lot.quantity_on_hand = Number((lot.quantity_on_hand - payload.qty).toFixed(3))
-  lot.reserved_qty = Math.max(0, Number((lot.reserved_qty - payload.qty).toFixed(3)))
+  lot.reserved_qty = Number((lot.reserved_qty - Math.min(own, payload.qty)).toFixed(3))
 
   data.stock_movements.unshift({
     id: `mv-${randomUUID()}`,
@@ -236,7 +263,7 @@ export function issueFefoToKitchen(state: Operations, actor: string, payload: Is
     moved_at: new Date().toISOString(),
   })
 
-  const batch = Object.values(state.production)
+  const batch = Object.values(state.production ?? {})
     .flatMap((day) => day.batches)
     .find((b) => b.id === payload.production_batch_id)
   if (!batch || batch.status === 'PORTIONED') throw new ConflictException('Invalid production batch')
@@ -245,7 +272,7 @@ export function issueFefoToKitchen(state: Operations, actor: string, payload: Is
     data.inventory_lots.some(
       (other) =>
         other.ingredient_id === lot.ingredient_id &&
-        other.quantity_on_hand > 0 &&
+        other.quantity_on_hand - other.reserved_qty + (state.ownReservations?.get(other.id) ?? 0) > 0 &&
         other.expiry_date >= minExpiry &&
         other.expiry_date < lot.expiry_date,
     )
@@ -266,7 +293,7 @@ export function issueFefoToKitchen(state: Operations, actor: string, payload: Is
   return
 }
 
-export function discardInventoryLot(state: Operations, actor: string, payload: DiscardLotPayload): void {
+export function discardInventoryLot(state: InventoryWork, actor: string, payload: DiscardLotPayload): void {
   if (!Number.isFinite(payload.qty) || !['DISCARD_EXPIRED', 'DISCARD_DAMAGED'].includes(payload.reason))
     throw new BadRequestException('Invalid discard')
   const data = state.inventory
@@ -295,11 +322,12 @@ export function discardInventoryLot(state: Operations, actor: string, payload: D
 }
 
 export function createManualPurchaseOrder(
-  state: Operations,
+  state: InventoryWork,
   payload: CreateManualPoPayload,
 ): PurchaseOrderDetail {
   if (
-    !Number.isFinite(payload.unit_price) ||
+    !Number.isSafeInteger(payload.unit_price) ||
+    payload.unit_price > 999999999999 ||
     payload.unit_price < 0 ||
     !Number.isFinite(payload.ordered_qty) ||
     payload.ordered_qty <= 0 ||
@@ -353,7 +381,7 @@ export function createManualPurchaseOrder(
   return created
 }
 
-export function createSupplier(state: Operations, payload: CreateSupplierPayload): Supplier {
+export function createSupplier(state: InventoryWork, payload: CreateSupplierPayload): Supplier {
   validateRequest(SupplierDto, payload, 'Missing supplier name')
   const data = state.inventory
   if (payload.id) {
@@ -379,7 +407,7 @@ export function createSupplier(state: Operations, payload: CreateSupplierPayload
 }
 
 export function toggleSupplierActive(
-  state: Operations,
+  state: InventoryWork,
   supplier_id: string,
 ): { supplier: Supplier; is_paused: boolean } {
   const data = state.inventory

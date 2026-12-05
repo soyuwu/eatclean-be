@@ -1,6 +1,7 @@
 const assert = require('node:assert/strict')
 const {randomUUID} = require('node:crypto')
-const {Pool} = require('pg')
+const {DataSource} = require('typeorm')
+const {withIsolatedDatabase} = require('./isolated-database.cjs')
 const {NestFactory} = require('@nestjs/core')
 const path = require('node:path')
 const {AppModule} = require(path.resolve('dist/app.module'))
@@ -8,10 +9,6 @@ const {DatabaseService} = require(path.resolve('dist/database.service'))
 const {buildFiveDaySchedule, getMinSelectableDeliveryDate, toIsoDate} = require(path.resolve('dist/catalog/schedule'))
 
 async function run() {
-  const host = new Pool()
-  const name = 'eatclean_test_' + randomUUID().replaceAll('-', '')
-  await host.query('CREATE DATABASE ' + name)
-  process.env.PGDATABASE = name
   process.env.ENABLE_PAYMENT_SIMULATION = 'true'
   process.env.ENABLE_CARRIER_SIMULATION = 'true'
   let app
@@ -30,7 +27,7 @@ async function run() {
     const roles = {}
     for(const role of ['CUSTOMER','ADMIN','WAREHOUSE','KITCHEN','PACKER','CSKH']){
       const session = await api('', '/auth/register','POST',{email:role+'@example.test',password:randomUUID(),full_name:role,phone:'0900000000'})
-      if(role!=='CUSTOMER') await app.get(DatabaseService).pool.query("UPDATE accounts SET state=jsonb_set(state,'{role,code}',to_jsonb($1::text)) WHERE id=$2",[role,session.user.id])
+      if(role!=='CUSTOMER') await app.get(DataSource).query('UPDATE users SET role_id=$1 WHERE id=$2',[role.toLowerCase(),session.user.id])
       roles[role]=session.access_token
     }
     const {CUSTOMER:user,ADMIN:admin,WAREHOUSE:warehouse,KITCHEN:kitchen,PACKER:packer,CSKH:care}=roles
@@ -43,7 +40,7 @@ async function run() {
     const credentials = {email:'session@example.test', full_name:'Session', phone:'0900000000', password:randomUUID()}
     const session = await api('', '/auth/register', 'POST', credentials)
     assert.match(session.access_token, /^[0-9a-f]{64}$/)
-    const pool = app.get(DatabaseService).pool
+    const pool = app.get(DataSource)
     await pool.query("UPDATE sessions SET expires_at=now()-interval '1 second' WHERE account_id=$1", [session.user.id])
     await api(session.access_token, '/orders/me', 'GET', undefined, 401)
     const login = await api('', '/auth/login', 'POST', credentials)
@@ -51,7 +48,7 @@ async function run() {
     await api(login.access_token, '/auth/logout', 'POST', undefined, 204)
     await api(login.access_token, '/orders/me', 'GET', undefined, 401)
     const locked = await api('', '/auth/login', 'POST', credentials)
-    await pool.query("UPDATE accounts SET state=jsonb_set(state,'{user,status}','\"LOCKED\"') WHERE id=$1", [session.user.id])
+    await pool.query("UPDATE users SET status='LOCKED' WHERE id=$1", [session.user.id])
     await api(locked.access_token, '/orders/me', 'GET', undefined, 401)
     await api('', '/auth/login', 'POST', credentials, 401)
     await api('', '/admin/catalog-system', 'GET', undefined, 401)
@@ -97,6 +94,9 @@ async function run() {
     const paid=await Promise.all([1,2].map(()=>api(user,'/payments/'+code+'/simulate-paid','POST')))
     assert.ok(paid[0].payment.transaction_ref)
     assert.equal(paid[0].payment.transaction_ref,paid[1].payment.transaction_ref)
+    const scheduled=await api(user,'/orders/'+code+'/delivery-schedule','PATCH',{start_delivery_date:date})
+    assert.deepEqual(scheduled.deliveries.map(d=>d.delivery_date),days.map(d=>d.delivery_date))
+    assert.ok(scheduled.order.rescheduled_at)
     const bank={refund_bank_bin:'TEST',refund_account_name:'TEST',refund_account_no:'000000'}
     const [addon]=await api('', '/add-on-products')
     const extraItems=[...items,{item_type:'ADDON',add_on_product_id:addon.id,day_sequence:1,meal_slot:pkg.meal_slots[0].meal_slot,quantity:2,unit_price:1}]
@@ -146,6 +146,14 @@ async function run() {
     const [bag]=prod.packings
     for(const i of bag.items)await api(packer,'/admin/packings/'+bag.id+'/items/'+i.id,'PATCH',{mode:'CHECK'})
     await api(packer,'/admin/packings/'+bag.id+'/complete','POST',{cold_storage_slot_id:prod.cold_storage_slots[0].id})
+    const dispatch=async()=>(await api(warehouse,'/admin/delivery-dispatch?delivery_date='+date)).records[0]
+    const priorShipment=(await dispatch()).shipment_id
+    await api(warehouse,'/webhooks/carrier/simulate','POST',{order_delivery_id:bag.order_delivery_id,event:'CANCELLED'})
+    const replacement=await dispatch()
+    assert.notEqual(replacement.shipment_id,priorShipment)
+    assert.equal(replacement.events[0].shipment_id,priorShipment)
+    assert.equal((await pool.manager.findOneByOrFail('shipments',{id:priorShipment})).is_active,null)
+    await api(warehouse,'/admin/deliveries/'+bag.order_delivery_id+'/retry-book','POST',{},204)
     for(const event of ['PICKED_UP','DELIVERED'])await api(warehouse,'/webhooks/carrier/simulate','POST',{order_delivery_id:bag.order_delivery_id,event})
     assert.equal((await api(user,'/orders/'+code)).deliveries[0].status,'DELIVERED')
     const ticket=await api(user,'/consultations','POST',{topic:'Test',question:'Test consultation'})
@@ -199,28 +207,26 @@ async function run() {
         assert.equal(customerCase.refunds.length,0)
       }
       // Historical overlapping requests must still respect the remaining payment balance.
-      const db=app.get(DatabaseService).pool
-      const {rows:[{state}]}=await db.query('SELECT state FROM accounts WHERE email=$1',['customer@example.test'])
-      const legacy=structuredClone(settled)
-      legacy.id=randomUUID()
-      legacy.status='OPEN'
-      legacy.refunds=[{...legacy.refunds[0],id:randomUUID(),support_case_id:legacy.id,status:'PENDING',amount:order.payment.amount,payos_payout_id:null}]
-      state.cases.push(legacy)
-      await db.query('UPDATE accounts SET state=$1 WHERE id=$2',[state,state.user.id])
+      const legacy={id:randomUUID(),refunds:[{id:randomUUID()}]}
+      await pool.transaction(async m=>{
+        const original=await m.findOneByOrFail('support_cases',{id:settled.id})
+        await m.insert('support_cases',{...original,id:legacy.id,case_code:'TEST-'+legacy.id,status:'OPEN',resolved_at:null})
+        await m.insert('refunds',{...settled.refunds[0],id:legacy.refunds[0].id,refund_code:'TEST-'+legacy.id,support_case_id:legacy.id,status:'PENDING',amount:order.payment.amount,payos_payout_id:null})
+      })
       await api(care,'/admin/refunds/'+legacy.refunds[0].id+'/approve','POST',undefined,409)
       assert.equal((await api(care,'/admin/refunds')).find(f=>f.id===legacy.refunds[0].id).status,'PENDING')
     } finally { timers.reset() }
-    const operations = app.get(require(path.resolve('dist/operations/operations.repository')).OperationsRepository)
-    const original = await operations.read()
-    const stateForUser = async () => (await pool.query('SELECT state FROM accounts WHERE id=$1', [session.user.id])).rows[0].state
-    const beforeRollback = await stateForUser()
-    await assert.rejects(operations.update(async (state, client) => {
-      state.inventory.suppliers.length = 0
-      await client.query("UPDATE accounts SET state=state || jsonb_build_object('test_marker',true) WHERE id=$1", [session.user.id])
+    await require('./relational-checks.cjs').relationalChecks(api,roles,pool,catalog,order,extra,bag,days)
+    const stateForUser=async()=>(await pool.query('SELECT full_name FROM users WHERE id=$1',[session.user.id]))[0]
+    const beforeRollback=await stateForUser()
+    const original=await inv()
+    await assert.rejects(app.get(DatabaseService).operationsTransaction(async manager=>{
+      await manager.update('suppliers',original.suppliers[0].id,{name:'forced rollback'})
+      await manager.update('users',session.user.id,{full_name:'forced rollback'})
       throw new Error('forced rollback')
-    }), /forced rollback/)
-    assert.deepEqual(await operations.read(), original)
-    assert.deepEqual(await stateForUser(), beforeRollback)
+    }),/forced rollback/)
+    assert.deepEqual(await inv(),original)
+    assert.deepEqual(await stateForUser(),beforeRollback)
     const topics = ['Concurrent A','Concurrent B']
     await Promise.all(topics.map(topic => api(user,'/consultations','POST',{topic,question:'Question'})))
     const tickets = await api(user,'/consultations/me')
@@ -228,13 +234,11 @@ async function run() {
     await Promise.all(topics.map(name => api(admin,'/admin/suppliers','POST',{name})))
     const suppliers = (await inv()).suppliers
     assert.ok(topics.every(name => suppliers.filter(s=>s.name===name).length===1))
-    assert.equal(pool.waitingCount, 0)
-    assert.equal(pool.idleCount, pool.totalCount)
+    assert.equal(pool.driver.master.waitingCount, 0)
+    assert.equal(pool.driver.master.idleCount, pool.driver.master.totalCount)
     console.log('PASS: '+calls+' HTTP checks, including authorization, cutoff, procurement, QC, packing, delivery and consultation')
   } finally {
     if(app)await app.close()
-    await host.query('DROP DATABASE '+name)
-    await host.end()
   }
 }
-run().catch(e=>{console.error(e);process.exitCode=1})
+withIsolatedDatabase(run).catch(e=>{console.error(e);process.exitCode=1})

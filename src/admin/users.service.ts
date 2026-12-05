@@ -1,11 +1,11 @@
 import { BadRequestException, ConflictException, Injectable, NotFoundException } from '@nestjs/common'
 import { randomBytes, randomUUID } from 'node:crypto'
-import type { AccountState } from '../account/account-state'
+import type { AccountView } from '../account/account-view'
 import { AccountRepository } from '../account/account.repository'
 import type { RoleCode } from '../account/types'
 import type { Principal } from '../auth/authorization'
 import { SessionRepository } from '../auth/session.repository'
-import { OperationsRepository } from '../operations/operations.repository'
+import { DatabaseService } from '../database.service'
 import type { AdminUserItem } from './catalog-types'
 
 import { hashPassword } from '../auth/credentials'
@@ -19,7 +19,7 @@ const roles: Record<RoleCode, string> = {
   PACKER: 'Đóng gói',
 }
 
-function userRow(s: AccountState) {
+function userRow(s: AccountView) {
   return { ...s.user, role_code: s.role.code, role_name: s.role.name }
 }
 
@@ -28,7 +28,7 @@ export type UserInput = Pick<AdminUserItem, 'email' | 'full_name' | 'phone' | 's
 @Injectable()
 export class UsersService {
   constructor(
-    private readonly ops: OperationsRepository,
+    private readonly db: DatabaseService,
     private readonly accountRepository: AccountRepository,
     private readonly sessions: SessionRepository,
   ) {}
@@ -54,8 +54,8 @@ export class UsersService {
       throw new ConflictException('Cannot disable your current admin account')
     const accountId = id ?? randomUUID()
     try {
-      return await this.ops.update(async (_, client) => {
-        let state: AccountState
+      return await this.db.transaction(async (client) => {
+        let state: AccountView
         if (id) {
           const found = await this.accountRepository.lockById(client, id)
           if (!found) throw new NotFoundException()
@@ -86,6 +86,7 @@ export class UsersService {
             survey: null,
           }
         }
+        const original=structuredClone(state)
         if (b.role_code) {
           state.role = { id: b.role_code.toLowerCase(), code: b.role_code, name: roles[b.role_code] }
           state.user.role_id = state.role.id
@@ -96,7 +97,7 @@ export class UsersService {
           state.user.full_name = b.full_name!.trim()
           state.user.phone = b.phone ?? null
         }
-        if (id) await this.accountRepository.saveIdentity(client, id, state)
+        if (id) await this.accountRepository.save(client, original, state)
         else
           await this.accountRepository.create(
             client,

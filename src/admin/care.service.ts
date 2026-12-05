@@ -6,11 +6,11 @@ import {
   NotFoundException,
 } from '@nestjs/common'
 import { randomUUID } from 'node:crypto'
-import type { AccountState } from '../account/account-state'
+import type { AccountView } from '../account/account-view'
 import { AccountRepository } from '../account/account.repository'
 import type { Principal } from '../auth/authorization'
 import { addDays, parseIsoDate, toIsoDate } from '../catalog/schedule'
-import { OperationsRepository } from '../operations/operations.repository'
+import { DatabaseService } from '../database.service'
 import type { CheckoutOrderRecord } from '../orders/types'
 import type { Refund, SupportCaseDetail } from '../support/types'
 
@@ -54,7 +54,7 @@ function caseView(c: SupportCaseDetail, r: CheckoutOrderRecord) {
   }
 }
 
-function refundView(f: Refund, c: SupportCaseDetail, r: CheckoutOrderRecord, a: AccountState) {
+function refundView(f: Refund, c: SupportCaseDetail, r: CheckoutOrderRecord, a: AccountView) {
   return {
     ...f,
     case_code: c.case_code,
@@ -73,7 +73,7 @@ function refundView(f: Refund, c: SupportCaseDetail, r: CheckoutOrderRecord, a: 
   }
 }
 
-function getCase(a: AccountState, id: string) {
+function getCase(a: AccountView, id: string) {
   const c = a.cases?.find((c) => c.id === id)
   const r = a.orders?.find((r) => r.order.id === c?.order_id)
   if (!c || !r) throw new NotFoundException()
@@ -129,7 +129,7 @@ function newRefund(c: SupportCaseDetail, r: CheckoutOrderRecord) {
 @Injectable()
 export class CareService {
   constructor(
-    private readonly ops: OperationsRepository,
+    private readonly db: DatabaseService,
     private readonly accountRepository: AccountRepository,
   ) {}
 
@@ -139,15 +139,16 @@ export class CareService {
 
   private async change<T>(
     principal: Principal,
-    filter: object,
-    action: (a: AccountState, actor: string) => T,
+    filter: import('../account/account.repository').OwnerLookup,
+    action: (a: AccountView, actor: string) => T,
   ) {
     const actor = principal.id
-    return this.ops.update(async (_, client) => {
+    return this.db.transaction(async (client) => {
       const a = await this.accountRepository.lockMatching(client, filter)
       if (!a) throw new NotFoundException()
+      const original=structuredClone(a)
       const result = action(a, actor)
-      await this.accountRepository.save(client, a.user.id, a)
+      await this.accountRepository.save(client, original, a)
       return result
     })
   }
@@ -171,7 +172,7 @@ export class CareService {
   }
 
   reply(principal: Principal, id: string, reply: string) {
-    return this.change(principal, { consultations: [{ id }] }, (a) => {
+    return this.change(principal, {kind:'consultation',id}, (a) => {
       if (typeof reply !== 'string' || !reply.trim()) throw new BadRequestException()
       const t = a.consultations!.find((t) => t.id === id)!
       t.status = 'ANSWERED'
@@ -182,7 +183,7 @@ export class CareService {
   }
 
   cancel(principal: Principal, id: string, b: Bank & { reason: string }) {
-    return this.change(principal, { orders: [{ order: { id } }] }, (a, actor) => {
+    return this.change(principal, {kind:'order',id}, (a, actor) => {
       const r = a.orders!.find((r) => r.order.id === id)!
       if (r.order.status === 'CANCELLED') return orderView(r)
       if (!orderView(r).can_cancel_order) throw new ConflictException('Cannot cancel order')
@@ -221,7 +222,7 @@ export class CareService {
   }
 
   bank(principal: Principal, id: string, b: Bank) {
-    return this.change(principal, { cases: [{ id }] }, (a) => {
+    return this.change(principal, {kind:'case',id}, (a) => {
       const { c, r } = getCase(a, id)
       if (c.refunds.some((f) => ['PROCESSING', 'SUCCEEDED'].includes(f.status))) throw new ConflictException()
       applyBank(c, b)
@@ -237,19 +238,21 @@ export class CareService {
       delivery_failed_reason?: 'CARRIER_FAULT' | 'KITCHEN_FAULT' | 'CUSTOMER_ABSENT'
     },
   ) {
-    return this.change(principal, { cases: [{ id }] }, (a, actor) => {
+    return this.change(principal, {kind:'case',id}, (a, actor) => {
       const { c, r } = getCase(a, id)
       if (c.status !== 'OPEN' || c.refunds.some((f) => ['PROCESSING', 'SUCCEEDED'].includes(f.status)))
         throw new ConflictException()
       if (!['ACCEPT_REFUND', 'RESOLVE_NO_REFUND', 'REJECT_COMPLAINT'].includes(b.decision))
         throw new BadRequestException()
       if (b.delivery_failed_reason) {
+        if(c.case_type!=='DELIVERY_FAILED') throw new BadRequestException()
         if (!['CARRIER_FAULT', 'KITCHEN_FAULT', 'CUSTOMER_ABSENT'].includes(b.delivery_failed_reason))
           throw new BadRequestException()
         c.reason_code = b.delivery_failed_reason
       }
       applyBank(c, b)
       if (b.decision === 'ACCEPT_REFUND') {
+        if(c.reason_code==='CUSTOMER_ABSENT') throw new ConflictException('Ineligible delivery failure')
         if (!c.refunds.some((f) => ['PENDING', 'FAILED'].includes(f.status))) newRefund(c, r)
       } else {
         c.refunds.forEach((f) => {
@@ -264,7 +267,7 @@ export class CareService {
   }
 
   refund(principal: Principal, id: string, action: string, reason?: string) {
-    return this.change(principal, { cases: [{ refunds: [{ id }] }] }, (a, actor) => {
+    return this.change(principal, {kind:'refund',id}, (a, actor) => {
       const c = a.cases!.find((c) => c.refunds.some((f) => f.id === id))!,
         r = getCase(a, c.id).r,
         f = c.refunds.find((f) => f.id === id)!

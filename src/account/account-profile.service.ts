@@ -13,7 +13,7 @@ export class AccountProfileService {
   ) {}
 
   async overview(header: string) {
-    const overview = await this.accounts.readOptional(
+    const overview = await this.accounts.readOptional('profile',
       header,
       ({ user, role, customer_profile, addresses }) => ({ user, role, customer_profile, addresses }),
       null,
@@ -28,7 +28,7 @@ export class AccountProfileService {
       (body.phone !== null && typeof body.phone !== 'string')
     )
       throw new BadRequestException()
-    return this.accounts.access(
+    return this.accounts.access('profile',
       header,
       (state) => Object.assign(state.user, { full_name: body.full_name.trim(), phone: body.phone }),
       true,
@@ -36,7 +36,7 @@ export class AccountProfileService {
   }
 
   profile(header: string, body: UpdateCustomerProfileRequest) {
-    return this.accounts.access(
+    return this.accounts.access('profile',
       header,
       (state) => Object.assign(state.customer_profile!, profileFields(body)),
       true,
@@ -50,7 +50,7 @@ export class AccountProfileService {
       typeof body.is_default !== 'boolean'
     )
       throw new BadRequestException('Invalid address')
-    return this.accounts.access(
+    return this.accounts.access('profile',
       header,
       (state) => {
         const existing = state.addresses.find((a) => a.id === id)
@@ -82,7 +82,7 @@ export class AccountProfileService {
   }
 
   setDefault(h: string, id: string) {
-    return this.accounts.access(
+    return this.accounts.access('profile',
       h,
       (state) => {
         if (!state.addresses.some((a) => a.id === id)) throw new NotFoundException()
@@ -94,7 +94,7 @@ export class AccountProfileService {
   }
 
   remove(h: string, id: string) {
-    return this.accounts.access(
+    return this.accounts.access('profile',
       h,
       (state) => {
         const index = state.addresses.findIndex((a) => a.id === id)
@@ -107,6 +107,6 @@ export class AccountProfileService {
   }
 
   allergies(h: string) {
-    return this.accounts.readOptional(h, (s) => s.allergies.map((a) => a.allergen_id), [])
+    return this.accounts.readOptional('profile',h, (s) => s.allergies.map((a) => a.allergen_id), [])
   }
 }

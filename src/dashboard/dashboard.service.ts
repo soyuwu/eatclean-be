@@ -1,11 +1,16 @@
+import { DeliveryDayPlansEntity } from '../database/dashboard.entities'
 import { BadRequestException, Injectable } from '@nestjs/common'
-import type { PoolClient } from 'pg'
+import type { EntityManager } from 'typeorm'
 import { AccountRepository } from '../account/account.repository'
 import { lockPlan, materialsFor } from './planning'
 import type { PlanningBomResponse } from './planning-types'
-import { CATALOG_PACKAGES } from '../catalog/seed'
+import { PackagesEntity } from '../database/catalog.entities'
+import { reserveIncoming } from '../inventory/allocations'
 import type { MealSlot } from '../catalog/types'
-import { Operations, OperationsRepository } from '../operations/operations.repository'
+import { DatabaseService } from '../database.service'
+import { planningInputs, lockedPlan, type PlanningInputs } from './planning.repository'
+import { emptyDay, saveDay } from '../fulfillment/production.repository'
+import { saveInventory } from '../inventory/inventory.repository'
 
 interface DishPortion {
   dish_id: string
@@ -30,34 +35,50 @@ const stages = {
 export class DashboardService {
   constructor(
     private readonly accounts: AccountRepository,
-    private readonly ops: OperationsRepository,
+    private readonly db: DatabaseService,
   ) {}
 
   async dashboard(date: string) {
     const result = await this.summary(date)
-    result.kpi.plan_status = (await this.ops.read()).plans[date]?.plan.status ?? 'OPEN'
+    result.kpi.plan_status =
+      (await this.db.source.manager.findOneBy(DeliveryDayPlansEntity, { delivery_date: date }))?.status ??
+      'OPEN'
     return result
   }
 
   async planning(date: string) {
-    return this.planFor(date, await this.ops.read())
+    return this.db.source.transaction('REPEATABLE READ', async (manager) =>
+      this.planFor(date, await planningInputs(manager), manager),
+    )
   }
 
   async cutoff(date: string) {
     if ([0, 6].includes(new Date(date).getUTCDay())) throw new BadRequestException('Weekend delivery date')
-    return this.ops.update(async (state, client) => {
+    return this.db.operationsTransaction(async (client) => {
+      const state = await planningInputs(client)
       const result = await this.planFor(date, state, client)
       if (result.plan.status !== 'OPEN')
         return { plan: result.plan, idempotent_skipped: true, message: 'Already locked' }
       if (!result.plan.total_deliveries) throw new BadRequestException('No paid deliveries to plan')
-      await lockPlan(result, state, client, this.accounts)
+      const before = structuredClone(state.inventory)
+      const day = await lockPlan(result, state, client, this.accounts)
+      await client.insert('delivery_day_plans', result.plan)
+      if (result.materials.length) await client.insert('delivery_day_plan_materials', result.materials)
+      await saveInventory(client, before, state.inventory, result.plan.id)
+      await reserveIncoming(client, result, state.inventory, state.claimed)
+      await saveDay(client, result.plan.id, emptyDay(date), day)
       return { plan: result.plan, idempotent_skipped: false, message: 'Delivery plan locked' }
     })
   }
 
-  private async planFor(date: string, state: Operations, client?: PoolClient): Promise<PlanningBomResponse> {
+  private async planFor(
+    date: string,
+    state: PlanningInputs,
+    client: EntityManager,
+  ): Promise<PlanningBomResponse> {
     const summary = await this.summary(date, client)
-    if (state.plans[date]) return state.plans[date]
+    const persisted = await lockedPlan(client, date, state)
+    if (persisted) return persisted
     const id = 'plan-' + date
     const cutoffDay = new Date(Date.parse(date) - 3 * 86400000).toISOString().slice(0, 10)
     const batches = summary.dish_portions.map((p) => ({
@@ -106,7 +127,7 @@ export class DashboardService {
     return result
   }
 
-  private async summary(date: string, client?: PoolClient) {
+  private async summary(date: string, client?: EntityManager) {
     const start = new Date(date + 'T00:00:00Z')
     if (
       !/^\d{4}-\d{2}-\d{2}$/.test(date) ||
@@ -126,6 +147,9 @@ export class DashboardService {
     })
     const counts = new Map<string, number>()
     const records = await this.accounts.paidOrders(volumes[0].delivery_date, volumes[6].delivery_date, client)
+    const packages = await (client ?? this.db.source.manager).find(PackagesEntity, {
+      select: { id: true, portion_factor: true },
+    })
     const portions = new Map<string, DishPortion>()
     let total = 0
     let revenue = 0
@@ -137,7 +161,7 @@ export class DashboardService {
         const items = record.order_items.filter((i) => i.day_sequence === delivery.day_sequence)
         volume.total_meals += items.filter((i) => i.item_type === 'DISH').reduce((n, i) => n + i.quantity, 0)
         if (delivery.delivery_date !== date) continue
-        const factor = CATALOG_PACKAGES.find((pkg) => pkg.id === record.order.package_id)?.portion_factor ?? 1
+        const factor = packages.find((pkg) => pkg.id === record.order.package_id)?.portion_factor ?? 1
         for (const item of items) {
           if (item.item_type !== 'DISH' || !item.dish_id) continue
           const key = JSON.stringify([item.dish_id, item.meal_slot, factor])

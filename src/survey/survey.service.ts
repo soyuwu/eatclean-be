@@ -3,7 +3,6 @@ import { randomUUID } from 'node:crypto'
 import { AccountService } from '../account/account.service'
 import { profileFields } from '../account/profile-fields'
 import { CatalogService } from '../catalog/catalog.service'
-import { CATALOG_ALLERGENS } from '../catalog/seed'
 import { validateRequest } from '../validation/request-validation'
 import { computeTdeeResult } from './calculator'
 import { SurveyPreferencesDto } from './survey.dto'
@@ -17,8 +16,9 @@ export class SurveyService {
   ) {}
 
   async bootstrap(h: string) {
-    const catalog = { allergens: CATALOG_ALLERGENS, packages: await this.catalogService.getPackages(false) }
-    return this.accounts.readOptional(
+    const {allergens,packages}=await this.catalogService.getCatalog()
+    const catalog={allergens,packages}
+    return this.accounts.readOptional('survey',
       h,
       (s) => ({
         ...catalog,
@@ -31,16 +31,16 @@ export class SurveyService {
   }
 
   async calculate(h: string, input: TdeeSurveyInput) {
-    const packages = await this.catalogService.getPackages(false)
+    const {packages,allergens}=await this.catalogService.getCatalog()
     const fields = profileFields(input)
     validateRequest(SurveyPreferencesDto, input)
     if (
       Object.values(fields).includes(null) ||
-      !input.allergen_ids.every((id) => CATALOG_ALLERGENS.some((a) => a.id === id))
+      !input.allergen_ids.every((id) => allergens.some((a) => a.id === id))
     )
       throw new BadRequestException()
     if (!h) return computeTdeeResult(input, packages, null, [])
-    return this.accounts.access(
+    return this.accounts.access('survey',
       h,
       (s) => {
         const profile = Object.assign(s.customer_profile!, fields)
@@ -57,7 +57,7 @@ export class SurveyService {
 
   reset(h: string) {
     if (h)
-      return this.accounts.access(
+      return this.accounts.access('survey',
         h,
         (s) => {
           s.survey = null
