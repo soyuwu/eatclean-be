@@ -3,3 +3,7 @@
 !.env.example
 dist/
 node_modules/
+refactor-plan.md
+GOAL_2_DATABASE_REFACTOR.md
+.vscode/
+docs/

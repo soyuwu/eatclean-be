@@ -482,8 +482,7 @@ export const CATALOG_DISHES: DishDetail[] = [
 
 const WEEKDAY_LABELS = ['Thứ Hai', 'Thứ Ba', 'Thứ Tư', 'Thứ Năm', 'Thứ Sáu']
 
-export function buildWeeklyMenus(): WeeklyMenuDetail[] {
-  const today = new Date()
+export function buildWeeklyMenus(today = new Date()): WeeklyMenuDetail[] {
   const currentMonday =
     today.getDay() === 0 || today.getDay() === 6
       ? getMondayOfWeek(addDays(today, today.getDay() === 6 ? 2 : 1))

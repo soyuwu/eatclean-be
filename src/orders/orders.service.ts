@@ -6,23 +6,22 @@ import {
   NotFoundException,
 } from '@nestjs/common'
 import { randomUUID } from 'node:crypto'
-import type { AccountState } from '../account/account-state'
+import type { AccountView } from '../account/account-view'
 import { AccountService } from '../account/account.service'
 import { CatalogService } from '../catalog/catalog.service'
 import { buildFiveDaySchedule, isDeliveryDateDisabled, parseIsoDate, toIsoDate } from '../catalog/schedule'
-import { CATALOG_DISHES } from '../catalog/seed'
 import { validateRequest } from '../validation/request-validation'
 import type { SubmitReviewRequest } from './detail'
 import { OrderLinesDto, OrderShippingDto } from './order.dto'
 import type { CheckoutOrderRecord, CreateOrderRequest } from './types'
 
-function findOrder(state: AccountState, code: string) {
+function findOrder(state: AccountView, code: string) {
   const row = state.orders?.find((r) => r.order.order_code === code)
   if (!row) throw new NotFoundException()
   return row
 }
 
-function detail(record: CheckoutOrderRecord, state: AccountState) {
+function detail(record: CheckoutOrderRecord, state: AccountView) {
   const { order, package_name, package_code, payment } = record
   return {
     order,
@@ -40,7 +39,7 @@ function detail(record: CheckoutOrderRecord, state: AccountState) {
           id: i.id,
           meal_slot: i.meal_slot,
           dish_name: i.dish_name,
-          kcal: CATALOG_DISHES.find((dish) => dish.id === i.dish_id)?.kcal ?? 0,
+          kcal: state.dishCalories?.[i.dish_id!] ?? 0,
         })),
     })),
   }
@@ -70,11 +69,11 @@ export class OrdersService {
   }
 
   async create(h: string, b: CreateOrderRequest) {
-    const { catalog, dishes, addons } = await this.catalog.snapshot()
-    const fee = (await this.catalog.quote(b.delivery_zone_id)).delivery_fee_per_day
-    return this.accounts.access(
+    return this.accounts.access('orders',
       h,
-      (state) => {
+      async (state,manager) => {
+        const {catalog,dishes,addons}=await this.catalog.snapshot(manager)
+        const fee=(await this.catalog.quote(b.delivery_zone_id,manager)).delivery_fee_per_day
         const pkg = catalog.packages.find((p) => p.id === b.package_id)
         if (!pkg) throw new BadRequestException()
         validateRequest(OrderShippingDto, b)
@@ -194,11 +193,11 @@ export class OrdersService {
   }
 
   list(h: string) {
-    return this.accounts.access(h, (s) => (s.orders ?? []).map((r) => detail(r, s)))
+    return this.accounts.access('orders',h, (s) => (s.orders ?? []).map((r) => detail(r, s)))
   }
 
   checkout(h: string, code: string) {
-    return this.accounts.access(
+    return this.accounts.access('orders',
       h,
       (s) => {
         const r = findOrder(s, code)
@@ -211,12 +210,12 @@ export class OrdersService {
   }
 
   get(h: string, code: string) {
-    return this.accounts.access(h, (s) => detail(findOrder(s, code), s))
+    return this.accounts.access('orders',h, (s) => detail(findOrder(s, code), s))
   }
 
   async reschedule(h: string, code: string, start: string) {
     const menus = (await this.catalog.getCatalog()).weekly_menus
-    return this.accounts.access(
+    return this.accounts.access('orders',
       h,
       (s) => {
         const r = findOrder(s, code)
@@ -238,7 +237,7 @@ export class OrdersService {
   paid(h: string, code: string) {
     if (process.env.ENABLE_PAYMENT_SIMULATION !== 'true')
       throw new ForbiddenException('Payment simulation is disabled')
-    return this.accounts.access(
+    return this.accounts.access('orders',
       h,
       (s) => {
         const r = findOrder(s, code)
@@ -264,7 +263,7 @@ export class OrdersService {
   }
 
   expire(h: string, code: string) {
-    return this.accounts.access(
+    return this.accounts.access('orders',
       h,
       (s) => {
         const r = findOrder(s, code)
@@ -278,12 +277,13 @@ export class OrdersService {
   }
 
   renew(h: string, code: string) {
-    return this.accounts.access(
+    return this.accounts.access('orders',
       h,
       (s) => {
         const r = findOrder(s, code)
         if (r.order.status !== 'PLACED' || Date.now() - Date.parse(r.order.placed_at) >= 86400000)
           throw new ConflictException()
+        if (r.payment.status === 'EXPIRED') r.payment = {...r.payment,id:randomUUID(),payment_link_id:null,transaction_ref:null,paid_at:null}
         r.payment.expires_at = new Date(Date.now() + 15 * 60000).toISOString()
         r.payment.status = 'UNPAID'
         return r
@@ -302,7 +302,7 @@ export class OrdersService {
       refund_account_name?: string
     },
   ) {
-    return this.accounts.access(
+    return this.accounts.access('care',
       h,
       (s) => {
         const r = findOrder(s, code)
@@ -349,7 +349,7 @@ export class OrdersService {
   }
 
   review(h: string, b: SubmitReviewRequest) {
-    return this.accounts.access(
+    return this.accounts.access('orders',
       h,
       (s) => {
         const d = s.orders?.flatMap((r) => r.order_deliveries).find((d) => d.id === b.order_delivery_id)

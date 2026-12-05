@@ -1,6 +1,6 @@
 import { BadRequestException, ConflictException, Injectable, NotFoundException } from '@nestjs/common'
 import { randomUUID } from 'node:crypto'
-import type { AccountState } from '../account/account-state'
+import type { AccountView } from '../account/account-view'
 import { AccountService } from '../account/account.service'
 import { parseIsoDate, toIsoDate } from '../catalog/schedule'
 import { validateRequest } from '../validation/request-validation'
@@ -14,7 +14,7 @@ import type {
   SupportCaseDetail,
 } from './types'
 
-function eligible(state: AccountState): ComplaintEligibleDelivery[] {
+function eligible(state: AccountView): ComplaintEligibleDelivery[] {
   return (state.orders ?? []).flatMap((r) =>
     r.order_deliveries.flatMap((d) => {
       const age = Math.round(
@@ -79,13 +79,13 @@ export class SupportService {
   constructor(private readonly accounts: AccountService) {}
 
   consultations(h: string) {
-    return this.accounts.readOptional(h, (s) => s.consultations ?? [], [])
+    return this.accounts.readOptional('consultations',h, (s) => s.consultations ?? [], [])
   }
 
   ask(h: string, b: CreateConsultationRequest) {
     if (![b.topic, b.question].every((v) => typeof v === 'string' && v.trim()))
       throw new BadRequestException()
-    return this.accounts.access(
+    return this.accounts.access('consultations',
       h,
       (s) => {
         const ticket: ConsultationTicket = {
@@ -107,15 +107,15 @@ export class SupportService {
   }
 
   cases(h: string) {
-    return this.accounts.access(h, (s) => s.cases ?? [])
+    return this.accounts.access('care',h, (s) => s.cases ?? [])
   }
 
   deliveries(h: string) {
-    return this.accounts.access(h, eligible)
+    return this.accounts.access('care',h, eligible)
   }
 
   complain(h: string, b: SubmitComplaintRequest) {
-    return this.accounts.access(
+    return this.accounts.access('care',
       h,
       (s) => {
         const d = eligible(s).find(
@@ -174,7 +174,7 @@ export class SupportService {
   }
 
   updateBank(h: string, id: string, b: SubmitRefundAccountRequest) {
-    return this.accounts.access(
+    return this.accounts.access('care',
       h,
       (s) => {
         const c = s.cases?.find((c) => c.id === id)

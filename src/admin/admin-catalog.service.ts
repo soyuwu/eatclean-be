@@ -1,29 +1,22 @@
 import { BadRequestException, Injectable } from '@nestjs/common'
 import { AccountRepository } from '../account/account.repository'
-import { OperationsRepository } from '../operations/operations.repository'
+import { CatalogRepository } from '../catalog/catalog.repository'
 import * as actions from './catalog-actions'
 import type { AdminCatalogSystemData, RecipeItemRow } from './catalog-types'
-import { managedCatalog } from './managed-catalog'
 
 @Injectable()
 export class AdminCatalogService {
   constructor(
-    private readonly ops: OperationsRepository,
+    private readonly repository: CatalogRepository,
     private readonly accountRepository: AccountRepository,
   ) {}
 
   private async edit<T>(apply: (catalog: AdminCatalogSystemData) => T) {
-    return this.ops.update((s) => {
-      const catalog = managedCatalog(s)
-      const result = apply(catalog)
-      s.catalog = catalog
-      s.recipes = Object.fromEntries(catalog.dishes.map((d) => [d.id, d.recipe_items]))
-      return result
-    })
+    return this.repository.edit(apply)
   }
 
   async list() {
-    const catalog = managedCatalog(await this.ops.read())
+    const catalog = await this.repository.read()
     const rows = await this.accountRepository.identities()
     return {
       ...catalog,

@@ -1,13 +1,14 @@
+import { incomingSupply } from '../inventory/allocations'
 import { ConflictException } from '@nestjs/common'
 import { randomUUID } from 'node:crypto'
-import type { PoolClient } from 'pg'
+import type { EntityManager } from 'typeorm'
 import { AccountRepository } from '../account/account.repository'
-import { CATALOG_DISHES, CATALOG_ZONES } from '../catalog/seed'
-import type { Operations } from '../operations/operations.repository'
+import type { PlanningInputs } from './planning.repository'
+import type { DispatchDeliveryRecord } from '../fulfillment/dispatch-types'
 import type { DeliveryDayPlanMaterial, PlanningBomResponse } from './planning-types'
 import type { ProductionPackingData } from '../fulfillment/production-types'
 
-export function materialsFor(plan: PlanningBomResponse, state: Operations) {
+export function materialsFor(plan: PlanningBomResponse, state: PlanningInputs) {
   const materials = new Map<string, DeliveryDayPlanMaterial>()
   for (const b of plan.batches) {
     for (const line of state.recipes[b.dish_id] ?? []) {
@@ -37,16 +38,8 @@ export function materialsFor(plan: PlanningBomResponse, state: Operations) {
     m.available_stock_qty = state.inventory.inventory_lots
       .filter((l) => l.ingredient_id === m.ingredient_id && l.expiry_date >= plan.plan.delivery_date)
       .reduce((n, l) => n + l.quantity_on_hand - l.reserved_qty, 0)
-    m.incoming_qty = state.inventory.purchase_orders
-      .filter(
-        (p) =>
-          p.expected_date &&
-          p.expected_date <= plan.plan.delivery_date &&
-          ['SENT', 'PARTIALLY_RECEIVED'].includes(p.status),
-      )
-      .flatMap((p) => p.items)
-      .filter((i) => i.ingredient_id === m.ingredient_id)
-      .reduce((n, i) => n + i.ordered_qty - i.received_qty_total, 0)
+    m.incoming_qty=incomingSupply(state.inventory,state.claimed,m.ingredient_id,plan.plan.delivery_date)
+      .reduce((sum,i)=>sum+i.available,0)
     m.to_buy_qty = Math.max(
       0,
       Math.ceil((m.gross_qty - m.available_stock_qty - m.incoming_qty) * 1000) / 1000,
@@ -57,8 +50,8 @@ export function materialsFor(plan: PlanningBomResponse, state: Operations) {
 
 export async function lockPlan(
   result: PlanningBomResponse,
-  state: Operations,
-  client: PoolClient,
+  state: PlanningInputs,
+  client: EntityManager,
   accounts: AccountRepository,
 ) {
   const { plan } = result
@@ -125,7 +118,7 @@ export async function lockPlan(
     packings: [],
     cold_storage_slots: [],
     batches: result.batches.map((b) => {
-      const dish = (state.catalog?.dishes ?? CATALOG_DISHES).find((d) => d.id === b.dish_id)
+      const dish = state.catalog.dishes.find((d) => d.id === b.dish_id)
       return {
         ...b,
         delivery_date: plan.delivery_date,
@@ -143,9 +136,10 @@ export async function lockPlan(
       }
     }),
   }
-  const dispatch = (state.dispatch[plan.delivery_date] = [] as Operations['dispatch'][string])
+  const dispatch: DispatchDeliveryRecord[] = []
   const rows = await accounts.lockWithOrders(client)
   for (const account of rows) {
+    const original=structuredClone(account.state)
     let changed = false
     for (const r of account.state.orders ?? []) {
       if (r.payment.status !== 'PAID' || r.order.status === 'CANCELLED') continue
@@ -154,7 +148,7 @@ export async function lockPlan(
         d.status = 'PLANNED'
         d.delivery_day_plan_id = plan.id
         changed = true
-        const zone = CATALOG_ZONES.find((z) => z.id === r.order.delivery_zone_id)
+        const zone = state.catalog.delivery_zones.find((z) => z.id === r.order.delivery_zone_id)
         const tracking = 'SIM-' + randomUUID()
         const shared = {
           order_delivery_id: d.id,
@@ -215,13 +209,12 @@ export async function lockPlan(
         slot.capacity_bags++
       }
     }
-    if (changed) await accounts.save(client, account.id, account.state)
+    if (changed) await accounts.save(client, original, account.state)
   }
   if (dispatch.length !== plan.total_deliveries)
     throw new ConflictException('Nhu cầu đã thay đổi. Vui lòng tải lại.')
-  state.production[plan.delivery_date] = prod
   result.shipment_booked_count = dispatch.length
   plan.status = 'LOCKED'
   plan.locked_at = new Date().toISOString()
-  state.plans[plan.delivery_date] = result
+  return {production:prod,dispatch}
 }
