@@ -29,6 +29,19 @@ Trên Linux hoặc macOS dùng `cp .env.example .env`. Mở `.env`, điền `POS
 
 Docker Compose đọc `.env` và truyền các biến đã khai báo trong Compose vào container. Khi chạy Node trực tiếp, ứng dụng đọc biến từ môi trường shell, vì vậy cần đặt các biến trước khi chạy lệnh.
 
+### SePay webhook
+
+Backend nhận thông báo tiền vào từ SePay tại `POST /api/webhooks/sepay`. Đặt
+`SEPAY_WEBHOOK_API_KEY` và `SEPAY_ACCOUNT_NUMBER` trong môi trường chạy, sau đó cấu hình webhook SePay gửi
+header `Authorization: Apikey <SEPAY_WEBHOOK_API_KEY>` và chọn đúng tài khoản nhận tiền. Endpoint chỉ xác
+nhận đơn chưa thanh toán khi sự kiện là tiền vào, tài khoản và số tiền khớp, mã payment khớp với trường
+`payos_order_code` hiện có. Nội dung chuyển khoản mặc định cần có dạng `DH<payos_order_code>`; nếu đổi
+`SEPAY_TRANSFER_PREFIX`, hãy dùng cùng tiền tố trong cấu hình SePay.
+
+Để thử local, mở cổng API bằng ngrok và dùng `https://<ngrok-host>/api/webhooks/sepay`. Giữ backend và
+ngrok chạy trong lúc kiểm thử. Webhook không tạo QR hoặc link thanh toán; luồng checkout/frontend vẫn cần
+hiển thị mã chuyển khoản và số tiền tương ứng cho khách.
+
 ## Chạy bằng Docker Compose
 
 Cài Docker Desktop hoặc Docker Engine cùng Compose v2, sau đó khởi động Docker. Trong thư mục backend, dùng database và volume mới dành cho môi trường này. Sau khi cấu hình `.env`, chạy:
