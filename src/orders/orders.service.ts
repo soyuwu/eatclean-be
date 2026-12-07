@@ -11,6 +11,7 @@ import { AccountService } from '../account/account.service'
 import { CatalogService } from '../catalog/catalog.service'
 import { buildFiveDaySchedule, isDeliveryDateDisabled, parseIsoDate, toIsoDate } from '../catalog/schedule'
 import { validateRequest } from '../validation/request-validation'
+import { buildSepayPaymentInstruction } from '../webhooks/sepay'
 import type { SubmitReviewRequest } from './detail'
 import { OrderLinesDto, OrderShippingDto } from './order.dto'
 import type { CheckoutOrderRecord, CreateOrderRequest } from './types'
@@ -69,7 +70,7 @@ export class OrdersService {
   }
 
   async create(h: string, b: CreateOrderRequest) {
-    return this.accounts.access('orders',
+    const record = await this.accounts.access('orders',
       h,
       async (state,manager) => {
         const {catalog,dishes,addons}=await this.catalog.snapshot(manager)
@@ -190,6 +191,11 @@ export class OrdersService {
       true,
       () => (Array.isArray(b.delivery_dates) ? b.delivery_dates : []),
     )
+    return {
+      ...record,
+      payment_simulation_enabled: process.env.ENABLE_PAYMENT_SIMULATION === 'true',
+      payment_instruction: buildSepayPaymentInstruction(record.payment),
+    }
   }
 
   list(h: string) {
@@ -203,7 +209,11 @@ export class OrdersService {
         const r = findOrder(s, code)
         if (r.payment.status === 'UNPAID' && Date.parse(r.payment.expires_at) <= Date.now())
           r.payment.status = 'EXPIRED'
-        return { ...r, payment_simulation_enabled: process.env.ENABLE_PAYMENT_SIMULATION === 'true' }
+        return {
+          ...r,
+          payment_simulation_enabled: process.env.ENABLE_PAYMENT_SIMULATION === 'true',
+          payment_instruction: buildSepayPaymentInstruction(r.payment),
+        }
       },
       true,
     )
@@ -276,8 +286,8 @@ export class OrdersService {
     )
   }
 
-  renew(h: string, code: string) {
-    return this.accounts.access('orders',
+  async renew(h: string, code: string) {
+    const record = await this.accounts.access('orders',
       h,
       (s) => {
         const r = findOrder(s, code)
@@ -290,6 +300,11 @@ export class OrdersService {
       },
       true,
     )
+    return {
+      ...record,
+      payment_simulation_enabled: process.env.ENABLE_PAYMENT_SIMULATION === 'true',
+      payment_instruction: buildSepayPaymentInstruction(record.payment),
+    }
   }
 
   cancel(

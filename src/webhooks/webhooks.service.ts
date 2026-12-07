@@ -1,113 +1,39 @@
+import { BadRequestException, Injectable, Logger, ServiceUnavailableException } from '@nestjs/common'
+import { validateRequest } from '../validation/request-validation'
+import { SepayWebhookDto } from './sepay.dto'
 import {
-  BadRequestException,
-  ConflictException,
-  Injectable,
-  Logger,
-  ServiceUnavailableException,
-  UnauthorizedException,
-} from '@nestjs/common'
-import { timingSafeEqual } from 'node:crypto'
-import type { EntityManager } from 'typeorm'
-import { DatabaseService } from '../database.service'
-import type { SepayWebhookEvent } from './sepay.types'
+  buildTransactionRef,
+  extractPaymentCodes,
+  normalizeSepayEvent,
+  verifySepayAuthorization,
+} from './sepay'
+import type { SepayIgnoredReason, SepayWebhookEvent, SepayWebhookResponse } from './sepay.types'
+import { WebhooksRepository } from './webhooks.repository'
 
-interface LockedPayment {
-  id: string
-  order_id: string
-  amount: string | number
-  payment_status: string
-  transaction_ref: string | null
-  expires_at: Date | string
-  order_status: string
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value)
-}
-
-function parseEvent(value: unknown): SepayWebhookEvent {
-  if (!isRecord(value)) throw new BadRequestException('Invalid SePay webhook payload')
-
-  const { id, accountNumber, code, content, transferType, transferAmount, referenceCode } = value
-  const validId =
-    (typeof id === 'string' && /^[A-Za-z0-9._:-]{1,128}$/.test(id)) ||
-    (typeof id === 'number' && Number.isSafeInteger(id) && id > 0)
-  const validAmount =
-    (typeof transferAmount === 'number' && Number.isSafeInteger(transferAmount)) ||
-    (typeof transferAmount === 'string' && /^\d+$/.test(transferAmount))
-  const validCode =
-    code === undefined ||
-    code === null ||
-    typeof code === 'string' ||
-    (typeof code === 'number' && Number.isSafeInteger(code) && code > 0)
-
-  if (
-    !validId ||
-    typeof accountNumber !== 'string' ||
-    !accountNumber.trim() ||
-    typeof transferType !== 'string' ||
-    !validAmount ||
-    !validCode ||
-    (content !== undefined && content !== null && typeof content !== 'string') ||
-    (referenceCode !== undefined &&
-      referenceCode !== null &&
-      (typeof referenceCode !== 'string' || referenceCode.length > 255))
-  )
-    throw new BadRequestException('Invalid SePay webhook payload')
-
-  return {
-    id: id as string | number,
-    accountNumber: accountNumber.trim(),
-    code: code as string | number | null | undefined,
-    content: content as string | null | undefined,
-    transferType: transferType.trim(),
-    transferAmount: transferAmount as number | string,
-    referenceCode: referenceCode as string | null | undefined,
-  }
-}
-
-function paymentCode(event: SepayWebhookEvent): string | undefined {
-  const prefix = (process.env.SEPAY_TRANSFER_PREFIX ?? 'DH').trim().toUpperCase()
-  for (const candidate of [event.code, event.content]) {
-    if (typeof candidate !== 'string' && typeof candidate !== 'number') continue
-    const value = String(candidate).trim().toUpperCase()
-    if (/^\d{1,19}$/.test(value)) return value
-    if (prefix && value.startsWith(prefix)) {
-      const suffix = value.slice(prefix.length)
-      if (/^\d{1,19}$/.test(suffix)) return suffix
-    }
-  }
-  return undefined
-}
-
-function ignored(reason: string) {
-  return { received: true, processed: false, reason }
+function ignored(reason: SepayIgnoredReason): SepayWebhookResponse {
+  return { success: true, received: true, processed: false, reason }
 }
 
 @Injectable()
 export class WebhooksService {
   private readonly logger = new Logger(WebhooksService.name)
 
-  constructor(private readonly database: DatabaseService) {}
+  constructor(private readonly repository: WebhooksRepository) {}
 
   verifyAuthorization(header?: string) {
-    const secret = process.env.SEPAY_WEBHOOK_API_KEY
-    if (!secret) throw new ServiceUnavailableException('SePay webhook authentication is not configured')
-
-    const match = header?.match(/^Apikey\s+(.+)$/i)
-    const supplied = Buffer.from(match?.[1] ?? '')
-    const expected = Buffer.from(secret)
-    if (supplied.length !== expected.length || !timingSafeEqual(supplied, expected))
-      throw new UnauthorizedException()
+    verifySepayAuthorization(header)
   }
 
-  async receiveSepay(payload: unknown) {
-    const event = parseEvent(payload)
+  async receiveSepay(authorization: string | undefined, payload: unknown): Promise<SepayWebhookResponse> {
+    this.verifyAuthorization(authorization)
+    validateRequest(SepayWebhookDto, payload, 'Invalid SePay webhook payload')
+
     const accountNumber = process.env.SEPAY_ACCOUNT_NUMBER?.trim()
     if (!accountNumber)
       throw new ServiceUnavailableException('SePay receiving account is not configured')
 
-    if (event.transferType.toLowerCase() !== 'in') {
+    const event = normalizeSepayEvent(payload as SepayWebhookEvent)
+    if (event.transferType !== 'in') {
       this.logger.warn(`Ignoring non-incoming SePay event ${event.id}`)
       return ignored('not_incoming')
     }
@@ -116,72 +42,59 @@ export class WebhooksService {
       return ignored('unexpected_account')
     }
 
-    const code = paymentCode(event)
-    if (!code) {
-      this.logger.warn(`Ignoring SePay event ${event.id} without a payment code`)
+    const paymentCodes = extractPaymentCodes(event)
+    if (!paymentCodes.length) {
+      this.logger.warn(
+        `Ignoring SePay event ${event.id} without a valid payment code (amount=${event.transferAmount})`,
+      )
       return ignored('payment_code_missing')
     }
 
-    const amount = Number(event.transferAmount)
-    if (!Number.isSafeInteger(amount) || amount <= 0)
+    if (!Number.isSafeInteger(event.transferAmount) || event.transferAmount <= 0)
       throw new BadRequestException('Invalid SePay transfer amount')
-    const transactionRef = event.referenceCode?.trim() || String(event.id)
 
-    return this.database.transaction(async (manager) => {
-      const [payment] = await this.findPayment(manager, code)
-      if (!payment) {
-        this.logger.warn(`Ignoring SePay event ${event.id}: payment code was not found`)
-        return ignored('payment_not_found')
-      }
-
-      if (payment.payment_status === 'PAID' && payment.transaction_ref === transactionRef)
-        return { received: true, processed: false, duplicate: true }
-      if (payment.payment_status !== 'UNPAID' || payment.order_status !== 'PLACED') {
-        this.logger.warn(`Ignoring SePay event ${event.id}: payment is not pending`)
-        return ignored('payment_not_pending')
-      }
-      if (amount !== Number(payment.amount)) {
-        this.logger.warn(`Ignoring SePay event ${event.id}: transfer amount does not match`)
-        return ignored('amount_mismatch')
-      }
-      if (Date.parse(String(payment.expires_at)) <= Date.now()) {
-        this.logger.warn(`Ignoring SePay event ${event.id}: payment has expired`)
-        return ignored('payment_expired')
-      }
-
-      const updatedPayments = await manager.query<{ id: string }[]>(
-        `UPDATE payments
-        SET status='PAID', transaction_ref=$2, paid_at=now()
-        WHERE id=$1 AND status='UNPAID'
-        RETURNING id`,
-        [payment.id, transactionRef],
-      )
-      if (!updatedPayments.length) return ignored('payment_not_pending')
-
-      const updatedOrders = await manager.query<{ id: string }[]>(
-        `UPDATE orders
-        SET status='CONFIRMED', confirmed_at=now()
-        WHERE id=$1 AND status='PLACED'
-        RETURNING id`,
-        [payment.order_id],
-      )
-      if (!updatedOrders.length) throw new ConflictException('Order state changed while confirming SePay payment')
-
-      return { received: true, processed: true }
+    const transactionRef = buildTransactionRef(event)
+    const outcome = await this.repository.confirmSepayPayment({
+      paymentCodes,
+      amount: event.transferAmount,
+      transactionRef,
     })
-  }
 
-  private findPayment(manager: EntityManager, code: string) {
-    return manager.query<LockedPayment[]>(
-      `SELECT p.id, p.order_id, p.amount, p.status AS payment_status,
-        p.transaction_ref, p.expires_at, o.status AS order_status
-      FROM payments p
-      JOIN orders o ON o.id=p.order_id
-      JOIN customer_profiles cp ON cp.id=o.customer_profile_id
-      JOIN users u ON u.id=cp.user_id
-      WHERE p.payos_order_code=$1
-      FOR UPDATE OF u, o, p`,
-      [code],
-    )
+    switch (outcome.kind) {
+      case 'confirmed':
+        return { success: true, received: true, processed: true }
+      case 'duplicate':
+        return { success: true, received: true, processed: false, duplicate: true }
+      case 'payment_not_found':
+        this.logger.warn(
+          `Ignoring SePay event ${event.id}: payment code was not found (codes=${paymentCodes.join(',')}, amount=${event.transferAmount}, ref=${transactionRef})`,
+        )
+        return ignored('payment_not_found')
+      case 'payment_not_pending':
+        this.logger.warn(
+          `Ignoring SePay event ${event.id}: payment ${outcome.payment.id} / order ${outcome.payment.order_id} is not pending (payment=${outcome.payment.payment_status}, order=${outcome.payment.order_status}, ref=${transactionRef})`,
+        )
+        return ignored('payment_not_pending')
+      case 'amount_mismatch':
+        this.logger.warn(
+          `Ignoring SePay event ${event.id}: amount mismatch for payment ${outcome.payment.id} / order ${outcome.payment.order_id} (received=${event.transferAmount}, expected=${outcome.payment.amount}, ref=${transactionRef})`,
+        )
+        return ignored('amount_mismatch')
+      case 'payment_expired':
+        this.logger.warn(
+          `Ignoring SePay event ${event.id}: payment ${outcome.payment.id} / order ${outcome.payment.order_id} has expired (amount=${event.transferAmount}, ref=${transactionRef})`,
+        )
+        return ignored('payment_expired')
+      case 'delivery_plan_locked':
+        this.logger.error(
+          `Ignoring SePay event ${event.id}: delivery date ${outcome.lockedDate} is already locked for payment ${outcome.payment.id} / order ${outcome.payment.order_id} (amount=${event.transferAmount}, ref=${transactionRef})`,
+        )
+        return ignored('delivery_plan_locked')
+      case 'duplicate_transaction_ref':
+        this.logger.error(
+          `Ignoring SePay event ${event.id}: transaction_ref ${transactionRef} already belongs to payment ${outcome.conflictingPaymentId}, refusing payment ${outcome.payment.id}`,
+        )
+        return ignored('duplicate_transaction_ref')
+    }
   }
 }

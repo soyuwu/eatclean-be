@@ -28,11 +28,65 @@ test('optional session reads return guest data while storage failures propagate'
   await assert.rejects(accounts.readOptional('identity','Bearer opaque', () => 'private', 'guest'), /storage unavailable/)
 })
 
-test('SePay webhook authenticates, validates incoming payment and confirms it once', async t => {
+test('SePay payment code extraction supports bank memos, truncated code fallback and bigint bounds', () => {
+  const { extractPaymentCodes } = require('../dist/webhooks/sepay')
+  assert.deepEqual(extractPaymentCodes({ code: 'DH1712345678901', content: null }, 'DH'), ['1712345678901'])
+  assert.deepEqual(
+    extractPaymentCodes(
+      { code: null, content: 'MBVCB.5829104212.049123.DH1712345678901.CT tu 0123456789 NGUYEN VAN A' },
+      'DH',
+    ),
+    ['1712345678901'],
+  )
+  assert.deepEqual(
+    extractPaymentCodes(
+      { code: 'DH1712345678', content: 'NGUYEN VAN A chuyen tien DH1712345678901' },
+      'DH',
+    ),
+    ['1712345678901', '1712345678'],
+  )
+  assert.deepEqual(extractPaymentCodes({ code: null, content: 'Chuyen tien DH 1712345678901' }, ''), [
+    '1712345678901',
+  ])
+  assert.deepEqual(extractPaymentCodes({ code: null, content: 'Chuyen tien an trua 125000' }, 'DH'), [])
+  assert.deepEqual(extractPaymentCodes({ code: 'DH9999999999999999999', content: null }, 'DH'), [])
+})
+
+test('SePay payment instruction builds dynamic VietQR URL when bank and account are configured', () => {
+  const { buildSepayPaymentInstruction } = require('../dist/webhooks/sepay')
+  assert.equal(
+    buildSepayPaymentInstruction({ payos_order_code: 1712345678901, amount: 740000 }, {}),
+    null,
+  )
+  assert.deepEqual(
+    buildSepayPaymentInstruction(
+      { payos_order_code: 1712345678901, amount: 740000 },
+      {
+        accountNumber: '0345176062',
+        bankCode: 'MBBank',
+        accountName: 'NGUYEN VU QUANG HUY',
+        transferPrefix: 'DH',
+      },
+    ),
+    {
+      bank_code: 'MBBank',
+      bank_name: 'MBBank',
+      account_number: '0345176062',
+      account_name: 'NGUYEN VU QUANG HUY',
+      transfer_content: 'DH1712345678901',
+      amount: 740000,
+      qr_url: 'https://qr.sepay.vn/img?acc=0345176062&bank=MBBank&amount=740000&des=DH1712345678901&template=compact',
+    },
+  )
+})
+
+test('SePay webhook authenticates, locks operations plan, validates incoming payment and confirms it once', async t => {
+  const { WebhooksRepository } = require('../dist/webhooks/webhooks.repository')
   const { WebhooksService } = require('../dist/webhooks/webhooks.service')
+  const { WebhooksController } = require('../dist/webhooks/webhooks.controller')
   const oldKey = process.env.SEPAY_WEBHOOK_API_KEY
   const oldAccount = process.env.SEPAY_ACCOUNT_NUMBER
-  process.env.SEPAY_WEBHOOK_API_KEY = 'test-secret'
+  process.env.SEPAY_WEBHOOK_API_KEY = ' test-secret '
   process.env.SEPAY_ACCOUNT_NUMBER = '0123456789'
   t.after(() => {
     if (oldKey === undefined) delete process.env.SEPAY_WEBHOOK_API_KEY
@@ -45,36 +99,67 @@ test('SePay webhook authenticates, validates incoming payment and confirms it on
   const payment = {
     id: 'payment-1',
     order_id: 'order-1',
+    payos_order_code: '1712345678901',
     amount: '125000',
     payment_status: 'UNPAID',
     transaction_ref: null,
     expires_at: new Date(Date.now() + 60_000),
+    is_expired: false,
     order_status: 'PLACED',
   }
   const database = {
     transaction: work => work({
       query: async (sql, params) => {
         statements.push({sql, params})
+        if (sql.includes('pg_advisory_xact_lock_shared(312, 2)')) return []
         if (sql.includes('SELECT p.id')) return [payment]
+        if (sql.includes('FROM order_deliveries d')) return []
+        if (sql.includes('WHERE transaction_ref=$1')) return []
         if (sql.includes('UPDATE payments')) return [{id: payment.id}]
         if (sql.includes('UPDATE orders')) return [{id: payment.order_id}]
-        throw new Error('Unexpected query')
+        throw new Error('Unexpected query: ' + sql)
       },
     }),
   }
-  const service = new WebhooksService(database)
-  assert.throws(() => service.verifyAuthorization('Apikey wrong'), error => error.getStatus() === 401)
-  service.verifyAuthorization('Apikey test-secret')
+  const service = new WebhooksService(new WebhooksRepository(database))
+  const controller = new WebhooksController(service)
 
-  const result = await service.receiveSepay({
+  await assert.rejects(
+    controller.receiveSepay('Apikey wrong', {}),
+    error => error.getStatus() === 401,
+  )
+  await assert.rejects(
+    controller.receiveSepay('Apikey test-secret', { id: -1 }),
+    error => error.getStatus() === 400,
+  )
+  assert.deepEqual(
+    await controller.receiveSepay('Apikey test-secret', {
+      id: 0,
+      gateway: 'SePay',
+      accountNumber: '0000000000',
+      subAccount: null,
+      code: 'SEPAYTEST',
+      content: 'SEPAY TEST WEBHOOK',
+      transferType: 'in',
+      transferAmount: 10000,
+      referenceCode: 'TEST1796643528',
+    }),
+    { success: true, received: true, processed: false, reason: 'unexpected_account' },
+  )
+
+  const result = await controller.receiveSepay('Apikey test-secret', {
     id: 871,
+    gateway: 'Vietcombank',
     accountNumber: '0123456789',
-    code: 'DH1712345678901',
+    subAccount: '',
+    code: null,
+    content: 'MBVCB.5829104212.049123.DH1712345678901.CT tu 0999999999 NGUYEN VAN A',
     transferType: 'in',
     transferAmount: 125000,
     referenceCode: 'bank-ref-1',
   })
-  assert.deepEqual(result, {received: true, processed: true})
+  assert.deepEqual(result, {success: true, received: true, processed: true})
+  assert.ok(statements[0].sql.includes('pg_advisory_xact_lock_shared(312, 2)'))
   assert.equal(statements.filter(statement => statement.sql.includes('UPDATE payments')).length, 1)
   assert.equal(statements.filter(statement => statement.sql.includes('UPDATE orders')).length, 1)
   assert.deepEqual(statements.find(statement => statement.sql.includes('UPDATE payments')).params, [
@@ -83,81 +168,126 @@ test('SePay webhook authenticates, validates incoming payment and confirms it on
   ])
 })
 
-test('SePay webhook does not confirm a payment when the transfer amount differs', async t => {
+test('SePay webhook acknowledges with success:true and skips updates for mismatched, expired, locked or duplicate events', async t => {
+  const { WebhooksRepository } = require('../dist/webhooks/webhooks.repository')
   const { WebhooksService } = require('../dist/webhooks/webhooks.service')
+  const oldKey = process.env.SEPAY_WEBHOOK_API_KEY
   const oldAccount = process.env.SEPAY_ACCOUNT_NUMBER
+  process.env.SEPAY_WEBHOOK_API_KEY = 'test-secret'
   process.env.SEPAY_ACCOUNT_NUMBER = '0123456789'
   t.after(() => {
+    if (oldKey === undefined) delete process.env.SEPAY_WEBHOOK_API_KEY
+    else process.env.SEPAY_WEBHOOK_API_KEY = oldKey
     if (oldAccount === undefined) delete process.env.SEPAY_ACCOUNT_NUMBER
     else process.env.SEPAY_ACCOUNT_NUMBER = oldAccount
   })
 
-  const statements = []
-  const database = {
-    transaction: work => work({
-      query: async sql => {
-        statements.push(sql)
-        return [{
-          id: 'payment-1',
-          order_id: 'order-1',
-          amount: '125000',
-          payment_status: 'UNPAID',
-          transaction_ref: null,
-          expires_at: new Date(Date.now() + 60_000),
-          order_status: 'PLACED',
-        }]
-      },
-    }),
+  const createService = ({ payment, lockedPlan = [], existingRef = [] }) => {
+    const statements = []
+    const database = {
+      transaction: work => work({
+        query: async sql => {
+          statements.push(sql)
+          if (sql.includes('pg_advisory_xact_lock_shared(312, 2)')) return []
+          if (sql.includes('SELECT p.id')) return payment ? [payment] : []
+          if (sql.includes('FROM order_deliveries d')) return lockedPlan
+          if (sql.includes('WHERE transaction_ref=$1')) return existingRef
+          throw new Error('Unexpected write query: ' + sql)
+        },
+      }),
+    }
+    return { service: new WebhooksService(new WebhooksRepository(database)), statements }
   }
-  const service = new WebhooksService(database)
-  const result = await service.receiveSepay({
+
+  const basePayment = {
+    id: 'payment-1',
+    order_id: 'order-1',
+    payos_order_code: '1712345678901',
+    amount: '125000',
+    payment_status: 'UNPAID',
+    transaction_ref: null,
+    expires_at: new Date(Date.now() + 60_000),
+    is_expired: false,
+    order_status: 'PLACED',
+  }
+  const baseEvent = {
     id: 872,
-    accountNumber: '0123456789',
-    code: 'DH1712345678901',
-    transferType: 'in',
-    transferAmount: 124999,
-  })
-  assert.deepEqual(result, {received: true, processed: false, reason: 'amount_mismatch'})
-  assert.equal(statements.some(sql => sql.includes('UPDATE payments') || sql.includes('UPDATE orders')), false)
-})
-
-test('SePay webhook treats a repeated notification for an already-paid payment as a duplicate', async t => {
-  const { WebhooksService } = require('../dist/webhooks/webhooks.service')
-  const oldAccount = process.env.SEPAY_ACCOUNT_NUMBER
-  process.env.SEPAY_ACCOUNT_NUMBER = '0123456789'
-  t.after(() => {
-    if (oldAccount === undefined) delete process.env.SEPAY_ACCOUNT_NUMBER
-    else process.env.SEPAY_ACCOUNT_NUMBER = oldAccount
-  })
-
-  const statements = []
-  const database = {
-    transaction: work => work({
-      query: async sql => {
-        statements.push(sql)
-        return [{
-          id: 'payment-1',
-          order_id: 'order-1',
-          amount: '125000',
-          payment_status: 'PAID',
-          transaction_ref: 'bank-ref-1',
-          expires_at: new Date(Date.now() - 60_000),
-          order_status: 'CONFIRMED',
-        }]
-      },
-    }),
-  }
-  const service = new WebhooksService(database)
-  const result = await service.receiveSepay({
-    id: 871,
     accountNumber: '0123456789',
     code: 'DH1712345678901',
     transferType: 'in',
     transferAmount: 125000,
     referenceCode: 'bank-ref-1',
-  })
-  assert.deepEqual(result, {received: true, processed: false, duplicate: true})
-  assert.equal(statements.some(sql => sql.includes('UPDATE payments') || sql.includes('UPDATE orders')), false)
+  }
+
+  const hasWrite = statements => statements.some(sql => /^\s*UPDATE\s/i.test(sql))
+
+  {
+    const { service, statements } = createService({ payment: basePayment })
+    assert.deepEqual(
+      await service.receiveSepay('Apikey test-secret', { ...baseEvent, transferType: 'out' }),
+      { success: true, received: true, processed: false, reason: 'not_incoming' },
+    )
+    assert.equal(statements.length, 0)
+  }
+
+  {
+    const { service, statements } = createService({ payment: basePayment })
+    assert.deepEqual(
+      await service.receiveSepay('Apikey test-secret', { ...baseEvent, transferAmount: 124999 }),
+      { success: true, received: true, processed: false, reason: 'amount_mismatch' },
+    )
+    assert.equal(hasWrite(statements), false)
+  }
+
+  {
+    const { service, statements } = createService({ payment: { ...basePayment, is_expired: true } })
+    assert.deepEqual(
+      await service.receiveSepay('Apikey test-secret', baseEvent),
+      { success: true, received: true, processed: false, reason: 'payment_expired' },
+    )
+    assert.equal(hasWrite(statements), false)
+  }
+
+  {
+    const { service, statements } = createService({
+      payment: basePayment,
+      lockedPlan: [{ delivery_date: '2026-12-10' }],
+    })
+    assert.deepEqual(
+      await service.receiveSepay('Apikey test-secret', baseEvent),
+      { success: true, received: true, processed: false, reason: 'delivery_plan_locked' },
+    )
+    assert.equal(hasWrite(statements), false)
+  }
+
+  {
+    const { service, statements } = createService({
+      payment: basePayment,
+      existingRef: [{ id: 'payment-other' }],
+    })
+    assert.deepEqual(
+      await service.receiveSepay('Apikey test-secret', baseEvent),
+      { success: true, received: true, processed: false, reason: 'duplicate_transaction_ref' },
+    )
+    assert.equal(hasWrite(statements), false)
+  }
+
+  {
+    const { service, statements } = createService({
+      payment: {
+        ...basePayment,
+        payment_status: 'PAID',
+        transaction_ref: 'bank-ref-1',
+        is_expired: true,
+        order_status: 'CONFIRMED',
+      },
+    })
+    assert.deepEqual(
+      await service.receiveSepay('Apikey test-secret', baseEvent),
+      { success: true, received: true, processed: false, duplicate: true },
+    )
+    assert.equal(hasWrite(statements), false)
+  }
 })
 
 test('password reset sends a fragment token, stores its digest and removes it if delivery fails', async t => {

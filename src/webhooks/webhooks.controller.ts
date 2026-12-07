@@ -8,7 +8,6 @@ export class WebhooksController {
   @Post('sepay')
   @HttpCode(200)
   receiveSepay(@Headers('authorization') authorization: string | undefined, @Body() body: unknown) {
-    this.service.verifyAuthorization(authorization)
-    return this.service.receiveSepay(body)
+    return this.service.receiveSepay(authorization, body)
   }
 }
