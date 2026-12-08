@@ -11,6 +11,7 @@ import { HealthModule } from './health/health.module'
 import { OrdersModule } from './orders/orders.module'
 import { SupportModule } from './support/support.module'
 import { SurveyModule } from './survey/survey.module'
+import { WebhooksModule } from './webhooks/webhooks.module'
 
 @Module({
   imports: [
@@ -26,6 +27,7 @@ import { SurveyModule } from './survey/survey.module'
     AdminModule,
     DashboardModule,
     HealthModule,
+    WebhooksModule,
   ],
 })
 export class AppModule {}
