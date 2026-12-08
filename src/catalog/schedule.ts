@@ -25,25 +25,6 @@ export function isWeekend(date: Date): boolean {
   return day === 0 || day === 6
 }
 
-export function addBusinessDays(date: Date, businessDays: number): Date {
-  let cursor = new Date(date.getFullYear(), date.getMonth(), date.getDate())
-  if (businessDays === 0) {
-    while (isWeekend(cursor)) {
-      cursor = addDays(cursor, 1)
-    }
-    return cursor
-  }
-  const step = businessDays > 0 ? 1 : -1
-  let remaining = Math.abs(businessDays)
-  while (remaining > 0) {
-    cursor = addDays(cursor, step)
-    if (!isWeekend(cursor)) {
-      remaining -= 1
-    }
-  }
-  return cursor
-}
-
 /**
  * Luật ngày giao (docs/processes.md):
  * - Ngày đặt là x (trước 23:59 ngày x = mốc X-3 chốt nhu cầu).
@@ -107,13 +88,4 @@ export function buildFiveDaySchedule(
   }
 
   return result
-}
-
-export function getRemainingTimeUntilMidnight(now: Date = new Date()): string {
-  const endOfDay = new Date(now.getFullYear(), now.getMonth(), now.getDate(), 23, 59, 59)
-  const diffMs = Math.max(0, endOfDay.getTime() - now.getTime())
-  const totalMinutes = Math.floor(diffMs / 60000)
-  const hours = Math.floor(totalMinutes / 60)
-  const minutes = totalMinutes % 60
-  return `${String(hours).padStart(2, '0')} giờ ${String(minutes).padStart(2, '0')} phút`
 }

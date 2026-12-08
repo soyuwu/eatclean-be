@@ -86,14 +86,3 @@ export interface ProductionPackingData {
   packings: OrderPackingDetail[]
   cold_storage_slots: ColdStorageSlot[]
 }
-
-export interface RecordQcPayload {
-  production_batch_id: string
-  core_temp_c: number
-  qc_note: string
-}
-
-export interface CompletePackingPayload {
-  order_packing_id: string
-  cold_storage_slot_id: string
-}

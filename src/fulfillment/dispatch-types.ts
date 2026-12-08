@@ -52,9 +52,4 @@ export interface DispatchDeliveryRecord {
   events: ShipmentEventRecord[]
 }
 
-export interface DeliveryDispatchResponse {
-  delivery_date: string
-  records: DispatchDeliveryRecord[]
-}
-
 export type SimulatedWebhookEvent = 'PICKED_UP' | 'DELIVERED' | 'FAILED' | 'CANCELLED'

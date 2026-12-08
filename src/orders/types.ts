@@ -1,4 +1,4 @@
-﻿import type { DishDetail,MealSlot } from '../catalog/types'
+﻿import type { MealSlot } from '../catalog/types'
 
 export type OrderStatus = 'PLACED' | 'CONFIRMED' | 'IN_FULFILLMENT' | 'COMPLETED' | 'CANCELLED'
 
@@ -15,15 +15,6 @@ export type DeliveryStatus =
   | 'CANCELLED'
 
 export type PaymentStatus = 'UNPAID' | 'PAID' | 'EXPIRED' | 'CANCELLED'
-
-export interface AddOnProduct {
-  id: string
-  name: string
-  price: number
-  is_active: boolean
-  unit_label: string
-  image_url: string
-}
 
 export interface Order {
   id: string
@@ -80,15 +71,6 @@ export interface Payment {
   paid_at: string | null
 }
 
-export interface CartMealEntry {
-  day_sequence: 1 | 2 | 3 | 4 | 5
-  meal_slot: MealSlot
-  slot_index: number
-  dish: DishDetail | null
-  default_dish: DishDetail | null
-  is_customized: boolean
-}
-
 export interface CreateOrderRequest {
   package_id: string
   package_code: string
@@ -125,4 +107,3 @@ export interface CheckoutOrderRecord {
   order_deliveries: OrderDelivery[]
   payment: Payment
 }
-

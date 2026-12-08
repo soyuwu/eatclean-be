@@ -76,9 +76,3 @@ export interface PlanningBomResponse {
   missing_recipe_dishes: MissingRecipeDish[]
   shipment_booked_count: number
 }
-
-export interface ManualCutoffResult {
-  plan: DeliveryDayPlan
-  idempotent_skipped: boolean
-  message: string
-}

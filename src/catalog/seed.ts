@@ -3,7 +3,6 @@ import type {
 Allergen,
 DeliveryZone,
 DishDetail,
-MealCatalogResponse,
 MealSlot,
 PackageDetail,
 WeeklyMenuDetail,
@@ -549,13 +548,3 @@ export function buildWeeklyMenus(today = new Date()): WeeklyMenuDetail[] {
     }
   })
 }
-
-export function buildCatalog(): MealCatalogResponse {
-  return {
-    packages: CATALOG_PACKAGES,
-    weekly_menus: buildWeeklyMenus(),
-    allergens: CATALOG_ALLERGENS,
-    delivery_zones: CATALOG_ZONES,
-  }
-}
-

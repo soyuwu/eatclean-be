@@ -10,6 +10,7 @@ import type { AccountView } from '../account/account-view'
 import { AccountService } from '../account/account.service'
 import { CatalogService } from '../catalog/catalog.service'
 import { buildFiveDaySchedule, isDeliveryDateDisabled, parseIsoDate, toIsoDate } from '../catalog/schedule'
+import type { WeeklyMenu } from '../catalog/types'
 import { validateRequest } from '../validation/request-validation'
 import { buildSepayPaymentInstruction } from '../webhooks/sepay'
 import type { SubmitReviewRequest } from './detail'
@@ -55,7 +56,7 @@ export class OrdersService {
 
   private schedule(
     start: string,
-    menus: ReturnType<typeof import('../catalog/seed').buildCatalog>['weekly_menus'],
+    menus: WeeklyMenu[],
     placed = new Date(),
   ) {
     if (

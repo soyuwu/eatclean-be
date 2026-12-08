@@ -52,12 +52,6 @@ export interface CustomerAddress {
   is_default: boolean
 }
 
-export interface AuthSession {
-  access_token: string
-  user: User
-  role: Role
-}
-
 export interface AccountOverview {
   user: User
   role: Role
@@ -75,15 +69,6 @@ export interface RegisterRequest {
   email: string
   phone: string
   password: string
-}
-
-export interface ForgotPasswordRequest {
-  email: string
-}
-
-export interface ForgotPasswordResponse {
-  email: string
-  message: string
 }
 
 export interface UpdateUserProfileRequest {
@@ -106,14 +91,4 @@ export interface AddressUpsertRequest {
   phone: string
   address_line: string
   is_default: boolean
-}
-
-export interface DemoAccountPreset {
-  role_code: RoleCode
-  role_name: string
-  full_name: string
-  email: string
-  password: string
-  redirect_to: string
-  description: string
 }

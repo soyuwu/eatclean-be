@@ -133,12 +133,6 @@ export interface SubmitRefundAccountRequest {
   refund_account_name: string
 }
 
-export interface BankOption {
-  bank_bin: string
-  short_name: string
-  label: string
-}
-
 export interface ConsultationTicket {
   id: string
   ticket_code: string
@@ -155,4 +149,3 @@ export interface CreateConsultationRequest {
   topic: string
   question: string
 }
-

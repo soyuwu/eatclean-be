@@ -1,5 +1,5 @@
 ﻿import type { ActivityLevel,CustomerProfile,Gender,NutritionGoal } from '../account/types'
-import type { Allergen,PackageDetail } from '../catalog/types'
+import type { PackageDetail } from '../catalog/types'
 
 export type TastePreference = 'BALANCED' | 'HIGH_PROTEIN' | 'LOW_CARB' | 'VEGETARIAN'
 
@@ -54,12 +54,3 @@ export interface TdeeCalculationResult {
   saved_allergies: CustomerAllergy[]
   computed_at: string
 }
-
-export interface TdeeBootstrapResponse {
-  customer_profile: CustomerProfile | null
-  customer_allergies: CustomerAllergy[]
-  allergens: Allergen[]
-  packages: PackageDetail[]
-  last_result: TdeeCalculationResult | null
-}
-

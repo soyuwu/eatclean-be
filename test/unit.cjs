@@ -12,9 +12,18 @@ test('the first delivery skips the weekend and a five-day package crosses weeks'
 })
 
 test('public pricing uses current zones and five daily shipping charges', async () => {
-  const {buildCatalog}=require('../dist/catalog/seed')
-  const base=buildCatalog()
-  const catalog = new CatalogService({read:async()=>({...base,weekly_menus:[],dishes:[],add_on_products:[]}),allergens:async()=>base.allergens,fee:async id=>id===base.delivery_zones[0].id?18000:undefined})
+  const deliveryZone = { id: 'test-zone', is_active: true }
+  const catalog = new CatalogService({
+    read: async () => ({
+      delivery_zones: [deliveryZone],
+      packages: [],
+      weekly_menus: [],
+      dishes: [],
+      add_on_products: [],
+    }),
+    allergens: async () => [],
+    fee: async id => id === deliveryZone.id ? 18000 : undefined,
+  })
   const [zone] = await catalog.getZones()
   const quote = await catalog.quote(zone.id)
   assert.equal(quote.total_delivery_fee, quote.delivery_fee_per_day * 5)

@@ -38,24 +38,10 @@ export interface Dish {
   is_active: boolean
 }
 
-export interface DishAllergen {
-  id: string
-  dish_id: string
-  allergen_id: string
-}
-
 export interface WeeklyMenu {
   id: string
   week_start_date: string
   published_at: string | null
-}
-
-export interface MenuItem {
-  id: string
-  weekly_menu_id: string
-  menu_date: string
-  meal_slot: MealSlot
-  dish_id: string
 }
 
 export interface DeliveryZone {
