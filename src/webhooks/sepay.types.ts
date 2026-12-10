@@ -34,6 +34,10 @@ export interface LockedPaymentRow {
   expires_at: Date | string
   is_expired?: boolean
   order_status: string
+  order_code?: string
+  package_name?: string
+  customer_email?: string | null
+  customer_name?: string | null
 }
 
 export interface ConfirmSepayPaymentInput {

@@ -86,7 +86,8 @@ export class WebhooksRepository {
     return manager.query<LockedPaymentRow[]>(
       `SELECT p.id, p.order_id, p.payos_order_code, p.amount, p.status AS payment_status,
         p.transaction_ref, p.expires_at, (p.expires_at <= now()) AS is_expired,
-        o.status AS order_status
+        o.status AS order_status, o.order_code, o.package_name,
+        u.email AS customer_email, u.full_name AS customer_name
       FROM payments p
       JOIN orders o ON o.id=p.order_id
       JOIN customer_profiles cp ON cp.id=o.customer_profile_id
