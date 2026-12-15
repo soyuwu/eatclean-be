@@ -119,6 +119,10 @@ npm start
 
 Migration ban đầu yêu cầu schema trống. Seed tạo vai trò, danh mục và các tuần thực đơn. Có thể đặt `SEED_DATE` theo dạng `YYYY-MM-DD` trước lệnh seed để tạo dữ liệu theo cùng mốc ngày. Khi chạy Node trực tiếp, PostgreSQL phải có địa chỉ và cổng truy cập được từ máy. Service `db` trong Compose mặc định chỉ mở cho các container cùng mạng.
 
+Seed bổ sung công thức mẫu cho tám món mặc định, tính theo kg mỗi khẩu phần chuẩn. Chạy lại seed sau khi build để bổ sung công thức còn thiếu trong database phát triển cũ; công thức đã có và thực đơn đã có được giữ nguyên. Món đã đổi tên không được tự gán công thức mẫu; nguyên liệu trùng tên nhưng khác đơn vị sẽ làm seed báo lỗi và rollback. Thực đơn seed mới chỉ công bố khi đủ công thức và dinh dưỡng. Các định lượng mẫu cần được bếp xác nhận trước khi dùng vận hành.
+
+API tạo nhân sự `POST /api/admin/users` yêu cầu `password` dài 8–256 ký tự. API `PUT /api/admin/users/:id` cho phép đổi password; bỏ field này để giữ nguyên mật khẩu. Xem [contract cập nhật](docs/API_CONTRACT.md#staff-passwords-and-catalog-seed--2026-12-15). FE hiện cần bổ sung ô mật khẩu khi tạo tài khoản.
+
 Để tạo tài khoản quản trị phát triển, truyền đồng thời `SEED_ADMIN_EMAIL` và `SEED_ADMIN_PASSWORD` khi chạy seed. Thao tác này yêu cầu database phát triển hoặc kiểm thử trên loopback có dấu xác nhận môi trường riêng. Xem [hướng dẫn migration và seed](docs/database/MIGRATIONS.md).
 
 ## Kiểm thử và kết nối frontend
@@ -148,7 +152,8 @@ Lần build Docker đã báo ba cảnh báo mức moderate. Dùng `npm audit` đ
 
 ## Tài liệu liên quan
 
-- [Kiến trúc](docs/ARCHITECTURE.md) và [hợp đồng API](docs/refactor/API_CONTRACT.md).
+- [Hướng dẫn gọi API cho Frontend](API_FRONTEND_GUIDE.md): đủ 88 endpoint GET/POST/PUT/PATCH/DELETE, quyền truy cập, tham số, body, response và ví dụ gọi từng API.
+- [Kiến trúc](docs/ARCHITECTURE.md) và [hợp đồng API](docs/API_CONTRACT.md).
 - [Schema quan hệ](docs/database/FINAL_SCHEMA.md), [hướng dẫn migration](docs/database/MIGRATIONS.md) và [báo cáo kiểm chứng](docs/database/VERIFICATION_REPORT.md).
 
 Trên EC2, giữ Nginx chuyển tiếp `/api/...` tới `http://127.0.0.1:3000` và đặt `FRONTEND_ORIGIN` theo origin HTTPS của frontend.

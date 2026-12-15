@@ -8,3 +8,4 @@ GOAL_2_DATABASE_REFACTOR.md
 .vscode/
 docs/*
 !docs/API_CONTRACT.md
+scripts/*
