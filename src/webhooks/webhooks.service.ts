@@ -1,4 +1,5 @@
 import { BadRequestException, Injectable, Logger, ServiceUnavailableException } from '@nestjs/common'
+import { MailService } from '../mail/mail.service'
 import { validateRequest } from '../validation/request-validation'
 import { SepayWebhookDto } from './sepay.dto'
 import {
@@ -18,7 +19,10 @@ function ignored(reason: SepayIgnoredReason): SepayWebhookResponse {
 export class WebhooksService {
   private readonly logger = new Logger(WebhooksService.name)
 
-  constructor(private readonly repository: WebhooksRepository) {}
+  constructor(
+    private readonly repository: WebhooksRepository,
+    private readonly mail: MailService,
+  ) {}
 
   verifyAuthorization(header?: string) {
     verifySepayAuthorization(header)
@@ -62,6 +66,16 @@ export class WebhooksService {
 
     switch (outcome.kind) {
       case 'confirmed':
+        if (outcome.payment.customer_email && outcome.payment.order_code) {
+          void this.mail.sendPaymentConfirmed({
+            to: outcome.payment.customer_email,
+            customerName: outcome.payment.customer_name,
+            orderCode: outcome.payment.order_code,
+            packageName: outcome.payment.package_name ?? 'Gói EatClean',
+            amount: event.transferAmount,
+            transactionRef,
+          })
+        }
         return { success: true, received: true, processed: true }
       case 'duplicate':
         return { success: true, received: true, processed: false, duplicate: true }

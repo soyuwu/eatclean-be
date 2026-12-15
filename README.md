@@ -50,6 +50,26 @@ ngrok chạy trong lúc kiểm thử. Khi cấu hình thêm `SEPAY_BANK_CODE` (v
 `bank_code`, `bank_name`, `account_number`, `account_name`, `transfer_content`, `amount` và `qr_url`
 (`https://qr.sepay.vn/img?...`) để frontend hiển thị mã VietQR động khớp với webhook.
 
+### Gửi email (Brevo SMTP)
+
+Backend dùng chung `MailModule` (`nodemailer` qua SMTP) cho **đặt lại mật khẩu** (`POST /api/auth/forgot-password`)
+và **email xác nhận thanh toán tự động** ngay sau khi webhook SePay xác nhận đơn (`PAID`/`CONFIRMED`).
+
+Để bật gửi mail với Brevo (gói miễn phí 300 mail/ngày), lấy thông tin tại **Brevo → SMTP & API → SMTP** và điền
+vào `.env`:
+
+```env
+SMTP_HOST=smtp-relay.brevo.com
+SMTP_PORT=587
+SMTP_USER=<SMTP Login từ Brevo>
+SMTP_PASSWORD=<SMTP Key từ Brevo>
+MAIL_FROM="EatClean <email-sender-da-xac-thuc-tren-brevo>"
+```
+
+Email xác nhận thanh toán chạy ở chế độ best-effort (không chặn phản hồi HTTP 200 trả về SePay nếu SMTP chưa
+cấu hình hoặc gặp sự cố tạm thời). Riêng yêu cầu đặt lại mật khẩu bắt buộc cấu hình `SMTP_HOST`, `MAIL_FROM`
+và `PUBLIC_API_URL`.
+
 ## Chạy bằng Docker Compose
 
 Cài Docker Desktop hoặc Docker Engine cùng Compose v2, sau đó khởi động Docker. Trong thư mục backend, dùng database và volume mới dành cho môi trường này. Sau khi cấu hình `.env`, chạy:

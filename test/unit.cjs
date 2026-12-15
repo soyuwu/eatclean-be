@@ -105,6 +105,7 @@ test('SePay webhook authenticates, locks operations plan, validates incoming pay
   })
 
   const statements = []
+  const sentEmails = []
   const payment = {
     id: 'payment-1',
     order_id: 'order-1',
@@ -115,6 +116,10 @@ test('SePay webhook authenticates, locks operations plan, validates incoming pay
     expires_at: new Date(Date.now() + 60_000),
     is_expired: false,
     order_status: 'PLACED',
+    order_code: 'EC-TEST-01',
+    package_name: 'Gói FIT 3',
+    customer_email: 'buyer@example.test',
+    customer_name: 'Nguyen Van A',
   }
   const database = {
     transaction: work => work({
@@ -130,7 +135,13 @@ test('SePay webhook authenticates, locks operations plan, validates incoming pay
       },
     }),
   }
-  const service = new WebhooksService(new WebhooksRepository(database))
+  const mail = {
+    sendPaymentConfirmed: async data => {
+      sentEmails.push(data)
+      return true
+    },
+  }
+  const service = new WebhooksService(new WebhooksRepository(database), mail)
   const controller = new WebhooksController(service)
 
   await assert.rejects(
@@ -175,6 +186,16 @@ test('SePay webhook authenticates, locks operations plan, validates incoming pay
     'payment-1',
     'bank-ref-1',
   ])
+  assert.deepEqual(sentEmails, [
+    {
+      to: 'buyer@example.test',
+      customerName: 'Nguyen Van A',
+      orderCode: 'EC-TEST-01',
+      packageName: 'Gói FIT 3',
+      amount: 125000,
+      transactionRef: 'bank-ref-1',
+    },
+  ])
 })
 
 test('SePay webhook acknowledges with success:true and skips updates for mismatched, expired, locked or duplicate events', async t => {
@@ -205,7 +226,14 @@ test('SePay webhook acknowledges with success:true and skips updates for mismatc
         },
       }),
     }
-    return { service: new WebhooksService(new WebhooksRepository(database)), statements }
+    const sentEmails = []
+    const mail = {
+      sendPaymentConfirmed: async data => {
+        sentEmails.push(data)
+        return true
+      },
+    }
+    return { service: new WebhooksService(new WebhooksRepository(database), mail), statements, sentEmails }
   }
 
   const basePayment = {
@@ -282,13 +310,15 @@ test('SePay webhook acknowledges with success:true and skips updates for mismatc
   }
 
   {
-    const { service, statements } = createService({
+    const { service, statements, sentEmails } = createService({
       payment: {
         ...basePayment,
         payment_status: 'PAID',
         transaction_ref: 'bank-ref-1',
         is_expired: true,
         order_status: 'CONFIRMED',
+        order_code: 'EC-TEST-01',
+        customer_email: 'buyer@example.test',
       },
     })
     assert.deepEqual(
@@ -296,6 +326,7 @@ test('SePay webhook acknowledges with success:true and skips updates for mismatc
       { success: true, received: true, processed: false, duplicate: true },
     )
     assert.equal(hasWrite(statements), false)
+    assert.equal(sentEmails.length, 0)
   }
 })
 
@@ -303,6 +334,7 @@ test('password reset sends a fragment token, stores its digest and removes it if
   const {createHash} = require('node:crypto')
   const mail = require('nodemailer')
   const {PasswordService} = require('../dist/auth/password.service')
+  const {MailService} = require('../dist/mail/mail.service')
   const config = {SMTP_HOST:'mail.example.test', MAIL_FROM:'reset@example.test', PUBLIC_API_URL:'https://example.test/api'}
   const saved = Object.fromEntries(Object.keys(config).map(key=>[key,process.env[key]]))
   Object.assign(process.env, config)
@@ -317,14 +349,18 @@ test('password reset sends a fragment token, stores its digest and removes it if
     message = input
     if (fail) throw new Error('test transport unavailable')
   }}))
-  const service = new PasswordService({
-    issue:async (email,digest) => {issued = digest; return {rowCount:email==='customer@example.test'?1:0}},
-    discard:async digest => {discarded = digest},
-  })
+  const service = new PasswordService(
+    {
+      issue:async (email,digest) => {issued = digest; return {rowCount:email==='customer@example.test'?1:0}},
+      discard:async digest => {discarded = digest},
+    },
+    new MailService(),
+  )
   const result = await service.request(' Customer@example.test ')
   assert.equal(result.email, 'customer@example.test')
   const token = message.text.match(/https:\/\/example\.test\/api\/auth\/reset-password#([0-9a-f]{64})$/)?.[1]
   assert.ok(token)
+  assert.ok(message.html.includes(token))
   assert.equal(createHash('sha256').update(token).digest('hex'), issued)
   message = undefined
   const unknown = await service.request('unknown@example.test')
@@ -333,4 +369,81 @@ test('password reset sends a fragment token, stores its digest and removes it if
   fail = true
   await assert.rejects(service.request('customer@example.test'), error=>error.getStatus()===503)
   assert.equal(discarded, issued)
+})
+
+test('MailService configures Brevo STARTTLS, escapes HTML and never throws on best-effort payment mail', async t => {
+  const nodemailer = require('nodemailer')
+  const { MailService } = require('../dist/mail/mail.service')
+  const keys = ['SMTP_HOST', 'SMTP_PORT', 'SMTP_USER', 'SMTP_PASSWORD', 'MAIL_FROM']
+  const saved = Object.fromEntries(keys.map(key => [key, process.env[key]]))
+  t.after(() => {
+    for (const [key, value] of Object.entries(saved)) {
+      if (value === undefined) delete process.env[key]
+      else process.env[key] = value
+    }
+  })
+
+  delete process.env.SMTP_HOST
+  delete process.env.MAIL_FROM
+  const service = new MailService()
+  assert.equal(
+    await service.sendPaymentConfirmed({
+      to: 'buyer@example.test',
+      customerName: '<b>Huy</b>',
+      orderCode: 'EC-123',
+      packageName: 'Gói LUNCH',
+      amount: 375000,
+      transactionRef: 'FT2600001',
+    }),
+    false,
+  )
+
+  process.env.SMTP_HOST = ' smtp-relay.brevo.com '
+  process.env.SMTP_PORT = '587'
+  process.env.SMTP_USER = 'login@smtp-brevo.com'
+  process.env.SMTP_PASSWORD = 'xsmtpsib-test-key'
+  process.env.MAIL_FROM = 'EatClean <sender@example.test>'
+
+  let transportConfig, sentMessage, shouldFail = false
+  t.mock.method(nodemailer, 'createTransport', cfg => {
+    transportConfig = cfg
+    return {
+      sendMail: async msg => {
+        sentMessage = msg
+        if (shouldFail) throw new Error('brevo smtp timeout')
+      },
+    }
+  })
+
+  assert.equal(
+    await service.sendPaymentConfirmed({
+      to: 'buyer@example.test',
+      customerName: '<script>alert(1)</script>',
+      orderCode: 'EC-123',
+      packageName: 'Gói LUNCH',
+      amount: 375000,
+      transactionRef: 'FT2600001',
+    }),
+    true,
+  )
+  assert.equal(transportConfig.host, 'smtp-relay.brevo.com')
+  assert.equal(transportConfig.port, 587)
+  assert.equal(transportConfig.secure, false)
+  assert.equal(transportConfig.requireTLS, true)
+  assert.deepEqual(transportConfig.auth, { user: 'login@smtp-brevo.com', pass: 'xsmtpsib-test-key' })
+  assert.equal(sentMessage.from, 'EatClean <sender@example.test>')
+  assert.ok(sentMessage.html.includes('&lt;script&gt;alert(1)&lt;/script&gt;'))
+  assert.ok(sentMessage.html.includes('375.000 đ'))
+
+  shouldFail = true
+  assert.equal(
+    await service.sendPaymentConfirmed({
+      to: 'buyer@example.test',
+      orderCode: 'EC-123',
+      packageName: 'Gói LUNCH',
+      amount: 375000,
+      transactionRef: 'FT2600001',
+    }),
+    false,
+  )
 })

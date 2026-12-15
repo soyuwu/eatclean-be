@@ -1,42 +1,32 @@
 import { BadRequestException, Injectable, ServiceUnavailableException } from '@nestjs/common'
 import { randomBytes } from 'node:crypto'
-import { createTransport } from 'nodemailer'
+import { MailService } from '../mail/mail.service'
 import { digest, hashPassword } from './credentials'
 import { PasswordResetRepository } from './password-reset.repository'
 
 @Injectable()
 export class PasswordService {
-  constructor(private readonly resets: PasswordResetRepository) {}
+  constructor(
+    private readonly resets: PasswordResetRepository,
+    private readonly mail: MailService,
+  ) {}
 
   async request(raw: string) {
     if (typeof raw !== 'string' || !/^\S+@\S+\.\S+$/.test(raw.trim()))
       throw new BadRequestException('Invalid email')
-    if (!process.env.SMTP_HOST || !process.env.MAIL_FROM || !process.env.PUBLIC_API_URL)
+    const publicApiUrl = process.env.PUBLIC_API_URL?.trim()
+    if (!this.mail.isConfigured() || !publicApiUrl)
       throw new ServiceUnavailableException('Chưa cấu hình SMTP hoặc PUBLIC_API_URL.')
     const email = raw.trim().toLowerCase(),
       token = randomBytes(32).toString('hex')
     const { rowCount } = await this.resets.issue(email, digest(token))
     if (rowCount) {
-      const mail = createTransport({
-        host: process.env.SMTP_HOST,
-        port: Number(process.env.SMTP_PORT || 587),
-        secure: process.env.SMTP_PORT === '465',
-        requireTLS: process.env.SMTP_PORT !== '465',
-        auth: process.env.SMTP_USER
-          ? { user: process.env.SMTP_USER, pass: process.env.SMTP_PASSWORD }
-          : undefined,
-      })
-      const url = process.env.PUBLIC_API_URL.replace(/\/$/, '') + '/auth/reset-password#' + token
+      const url = publicApiUrl.replace(/\/$/, '') + '/auth/reset-password#' + token
       try {
-        await mail.sendMail({
-          from: process.env.MAIL_FROM,
-          to: email,
-          subject: 'EatClean – đặt lại mật khẩu',
-          text: 'Mở liên kết trong 20 phút để đặt lại mật khẩu: ' + url,
-        })
-      } catch {
+        await this.mail.sendPasswordReset({ to: email, resetUrl: url })
+      } catch (error) {
         await this.resets.discard(digest(token))
-        throw new ServiceUnavailableException('Không thể gửi email.')
+        throw error
       }
     }
     return { email, message: 'Nếu tài khoản đang hoạt động, hướng dẫn sẽ được gửi qua email.' }
