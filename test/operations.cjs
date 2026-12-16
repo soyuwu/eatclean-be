@@ -107,7 +107,11 @@ async function run() {
     await api(care,'/admin/orders/'+extra.order.id+'/cancel','POST',{reason:'Test cancellation',...bank})
     const customerOrder=await api(user,'/orders','POST',{...extra.order,delivery_dates:days.map(d=>d.delivery_date),items:extraItems})
     const customerCode=customerOrder.order.order_code
-    await api(user,'/orders/'+customerCode+'/cancel','POST',bank,409)
+    const unpaidOrder=await api(user,'/orders','POST',{...extra.order,delivery_dates:days.map(d=>d.delivery_date),items:extraItems})
+    const cancelled=await api(user,'/orders/'+unpaidOrder.order.order_code+'/cancel','POST',{})
+    assert.equal(cancelled.order.status,'CANCELLED')
+    assert.equal(cancelled.payment.status,'CANCELLED')
+    await api(user,'/orders/'+unpaidOrder.order.order_code+'/cancel','POST',{})
     await api(user,'/payments/'+customerCode+'/simulate-paid','POST')
     await Promise.all([1,2].map(()=>api(user,'/orders/'+customerCode+'/cancel','POST',bank)))
     const cancelCases=(await api(user,'/support-cases/me')).filter(c=>c.order_code===customerCode)

@@ -323,6 +323,14 @@ export class OrdersService {
       (s) => {
         const r = findOrder(s, code)
         if (r.order.status === 'CANCELLED') return detail(r, s)
+        if (r.order.status === 'PLACED' && ['UNPAID', 'EXPIRED'].includes(r.payment.status)) {
+          if (r.order_deliveries.some((d) => d.status !== 'SCHEDULED'))
+            throw new ConflictException('Order already in fulfillment')
+          r.order.status = 'CANCELLED'
+          r.payment.status = 'CANCELLED'
+          r.order_deliveries.forEach((d) => (d.status = 'CANCELLED'))
+          return detail(r, s)
+        }
         const deadline = parseIsoDate(r.order_deliveries[0].delivery_date)
         deadline.setDate(deadline.getDate() - 3)
         deadline.setHours(23, 59, 59, 999)
