@@ -1,6 +1,6 @@
 # Baseline HTTP contract
 
-Frontend integration guide: [API_FRONTEND_GUIDE.md](../API_FRONTEND_GUIDE.md) documents all 88 endpoints with authentication, parameters, request/response examples, and frontend calling conventions.
+The route table below contains 89 endpoints. Round 2 changes and frontend integration requirements are documented after the table.
 
 Source commit 3a4f5c1. Production adds /api globally. The adjacent frontend checkout calls GET /health relative to VITE_API_BASE_URL in src/shared/api/health.ts. The backend integration suite exercises the larger client workflows. See original controller return values and feature types at the source commit for nested response shapes. Auth/me and account/overview serialize JSON null for guests. Password reset GET serves HTML with Cache-Control no-store.
 
@@ -38,6 +38,7 @@ Source commit 3a4f5c1. Production adds /api globally. The adjacent frontend chec
 | PATCH | /api/account/profile | 200 | Body  UpdateUserProfileRequest | AccountController |
 | PATCH | /api/admin/delivery-zones/:id/toggle | 204 | Param id string | AdminCatalogController |
 | PATCH | /api/admin/packings/:id/items/:item | 204 | Param id string; Param item string; Body mode string | FulfillmentController |
+| PATCH | /api/admin/purchase-orders/:id/prices | 200 | Param id string; Body items [{purchase_order_item_id, unit_price}] | InventoryController |
 | PATCH | /api/admin/suppliers/:id/toggle | 200 | Param id string | InventoryController |
 | PATCH | /api/admin/system-settings/:id | 200 | Param id string; Body setting_value string | AdminCatalogController |
 | PATCH | /api/admin/users/:id | 204 | Param id string; Body  Partial<UserInput> | UsersController |
@@ -94,6 +95,61 @@ Source commit 3a4f5c1. Production adds /api globally. The adjacent frontend chec
 | PUT | /api/admin/users/:id | 200 | Param id string; Body  UserInput | UsersController |
 | PUT | /api/admin/weekly-menus/:id | 200 | Param id string; Body  actions.UpsertWeeklyMenuPayload | AdminCatalogController |
 | PUT | /api/support-cases/:id/refund-account | 200 | Param id string; Body  SubmitRefundAccountRequest | SupportController |
+
+## Round 2 backend fixes — 2026-12-16
+
+### Roles
+
+- `GET /api/admin/production-packing`: ADMIN, KITCHEN, PACKER, **WAREHOUSE**. The response shape remains the same; warehouse already has customer dispatch access through `delivery-dispatch`.
+- `POST /api/admin/refunds/:id/:action`: **ADMIN only** for `approve`, `reject`, `retry`, and `reconcile`. CSKH retains case processing and refund read access; it cannot call these four refund actions. Non-admin requests return 403 before modifying data.
+- Refund payout behavior remains simulated. Approve/retry/reconcile require `ENABLE_PAYMENT_SIMULATION=true`; this change does not introduce real bank payouts.
+
+### Production QC and material snapshots
+
+At cutoff each batch stores the recipe's net required quantities (per-portion quantity × portion factor × planned portions) in `production_batch_requirements`. Procurement still includes the configured BOM waste allowance. Later recipe edits do not change these requirements.
+
+`GET /api/admin/production-packing` adds `material_requirements` to each batch; each material lot adds `ingredient_id`. Batches also expose nullable `qc_checked_at` independently of `cooked_at`.
+
+QC still accepts `{ "core_temp_c": 4, "qc_note": "Đã kiểm tra" }`. It requires an IN_PROGRESS or QC_PASSED batch, a recipe snapshot, and sufficient issued quantities for every required ingredient. The first accepted QC attempt records `cooked_at` (including a temperature failure); re-QC updates `qc_checked_at` and preserves `cooked_at`. The existing endpoint treats this first accepted attempt as the cooking-time record; it cannot independently verify when physical cooking occurred.
+
+Expiry is the earliest of cooking date + shelf life, all issued lot expiry dates, and any previously recorded batch expiry. Date boundaries use `Asia/Ho_Chi_Minh`. QC refuses expiry before the delivery date or before today. It never assigns a future cooking date or extends an existing expiry. Temperature >5°C returns `passed:false` and keeps the batch IN_PROGRESS. PORTIONED batches reject further QC.
+
+Business conflicts return HTTP 409 with a stable `code` and Vietnamese `message`:
+
+| Code | Meaning / additional fields |
+|---|---|
+| `BATCH_NOT_READY_FOR_QC` | Batch has not started or is already portioned |
+| `BATCH_RECIPE_MISSING` | Missing recipe snapshot; operations must review the plan |
+| `BATCH_MATERIALS_INCOMPLETE` | `missing_ingredients`: ingredient_id, required_qty, issued_qty |
+| `BATCH_LOT_EXPIRY_MISSING` | An issued ingredient lot lacks expiry |
+| `BATCH_EXPIRY_BEFORE_DELIVERY` | `expiry_date`, `delivery_date`, `earliest_cook_date` (calendar-day lower bound; lot expiry can still prevent production) |
+| `BATCH_NOT_READY_FOR_PORTIONING` | QC/cooking/expiry prerequisites not met |
+
+Migration `ProductionQualityRequirements1797400000000` adds the snapshot table and nullable QC timestamp. Existing batches receive a one-time snapshot of the recipe present at migration time, which cannot prove the historical recipe; operators should review legacy plans. Existing status, cooking dates and expiry dates are preserved. Batches without a recipe remain blocked until their production plan is corrected. Expired historical batches must not be “repaired” by re-QC or by editing expiry.
+
+### Purchase-order pricing
+
+Automatically generated POs remain DRAFT with `unit_price:null`. Purchase-order responses expose `pricing_status` (`MISSING_PRICE` / `PRICED`) and `estimated_total_vnd` (null until all prices are valid). Planning's PO summaries use the actual persisted PO status and the same pricing calculation. Frontends must render null as unknown, not as zero-cost procurement.
+
+New **ADMIN-only** endpoint `PATCH /api/admin/purchase-orders/:id/prices` (200):
+
+```json
+{
+  "items": [
+    { "purchase_order_item_id": "existing-po-line-id", "unit_price": 45000 }
+  ]
+}
+```
+
+The body may update a subset of lines. The list must be nonempty, contain unique line IDs belonging to this PO, and use integer VND prices from 1 to 999999999999. Null, zero, negative, fractional and string prices return 400. Only DRAFT POs may be priced (409 otherwise). No partial writes occur on invalid input. There is no inferred supplier/reference price and no zero-price/free-goods policy.
+
+Approve and send return **409 `PO_PRICE_REQUIRED`** until every line has a valid price. Sending also checks legacy APPROVED POs to prevent bypass. The pricing endpoint must be wired into the frontend before approving an automatically generated draft. Manual PO creation requires the same positive-price range. The estimated total is the rounded sum of quantity × unit price in VND.
+
+### Dashboard and planning metadata
+
+- Six unimplemented percentage KPIs remain null, as explicitly agreed. Dashboard adds a sibling `kpi_status` object with each of those KPI keys mapped to `NOT_IMPLEMENTED`. Do not compare a null KPI to a threshold or display a success badge.
+- Planning adds `bom_waste_pct`. Open plans use the current setting; locked plans derive it from their persisted material yield. FE should replace the hard-coded “+3%” label with this value.
+- Cutoff messages are Vietnamese, including idempotent repeat responses.
 
 ## Staff passwords and catalog seed — 2026-12-15
 

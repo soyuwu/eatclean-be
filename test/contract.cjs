@@ -40,7 +40,7 @@ function inspect(module) {
 inspect(AppModule)
 const baseline = fs.readFileSync(path.join(__dirname, '../docs/API_CONTRACT.md'), 'utf8')
 const expected = [...baseline.matchAll(/^\| (GET|POST|PUT|PATCH|DELETE) \| (\S+) \| (\d+) \|/gm)].map(match => match.slice(1).join(' '))
-assert.equal(expected.length, 88)
+assert.equal(expected.length, 89)
 assert.deepEqual(routes.sort(), expected.sort())
 console.log('PASS: all '+expected.length+' method, path and success-status contracts match baseline')
 

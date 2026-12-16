@@ -62,7 +62,7 @@ export class CareController {
     return this.service.resolve(principal, id, b)
   }
 
-  @Roles('CSKH')
+  @Roles('ADMIN')
   @Post('refunds/:id/:action')
   refund(
     @CurrentUser() principal: Principal,

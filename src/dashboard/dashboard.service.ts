@@ -58,7 +58,7 @@ export class DashboardService {
       const state = await planningInputs(client)
       const result = await this.planFor(date, state, client)
       if (result.plan.status !== 'OPEN')
-        return { plan: result.plan, idempotent_skipped: true, message: 'Already locked' }
+        return { plan: result.plan, idempotent_skipped: true, message: 'Kế hoạch giao hàng đã được chốt trước đó.' }
       if (!result.plan.total_deliveries) throw new BadRequestException('No paid deliveries to plan')
       const before = structuredClone(state.inventory)
       const day = await lockPlan(result, state, client, this.accounts)
@@ -67,7 +67,7 @@ export class DashboardService {
       await saveInventory(client, before, state.inventory, result.plan.id)
       await reserveIncoming(client, result, state.inventory, state.claimed)
       await saveDay(client, result.plan.id, emptyDay(date), day)
-      return { plan: result.plan, idempotent_skipped: false, message: 'Delivery plan locked' }
+      return { plan: result.plan, idempotent_skipped: false, message: 'Đã chốt kế hoạch giao hàng.' }
     })
   }
 
@@ -103,6 +103,7 @@ export class DashboardService {
       missing.set(dish.dish_id, dish)
     }
     const result: PlanningBomResponse = {
+      bom_waste_pct: Number(state.catalog.system_settings.find((s) => s.setting_key === 'BOM_WASTE_PCT')?.setting_value ?? 0),
       plan: {
         id,
         delivery_date: date,
@@ -185,6 +186,10 @@ export class DashboardService {
       }
     }
     return {
+      kpi_status: Object.fromEntries([
+        'food_cost_pct', 'material_waste_pct', 'packing_error_pct',
+        'on_time_delivery_pct', 'reorder_rate_pct', 'support_sla_48h_pct',
+      ].map((key) => [key, 'NOT_IMPLEMENTED'])),
       kpi: {
         delivery_date: date,
         plan_status: 'OPEN',

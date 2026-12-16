@@ -31,6 +31,12 @@ export class InventoryController {
     return this.service.approvePurchaseOrder(principal, id)
   }
 
+  @Roles('ADMIN')
+  @Patch('purchase-orders/:id/prices')
+  prices(@Param('id') id: string, @Body() body: unknown) {
+    return this.service.updatePurchaseOrderPrices(id, body)
+  }
+
   @Roles('WAREHOUSE')
   @Post('purchase-orders/:id/send')
   sendPurchaseOrderToSupplier(@Param('id') id: string) {

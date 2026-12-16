@@ -267,6 +267,7 @@ export class CareService {
   }
 
   refund(principal: Principal, id: string, action: string, reason?: string) {
+    if (principal.role !== 'ADMIN') throw new ForbiddenException('Chỉ quản trị viên được duyệt hoàn tiền.')
     return this.change(principal, {kind:'refund',id}, (a, actor) => {
       const c = a.cases!.find((c) => c.refunds.some((f) => f.id === id))!,
         r = getCase(a, c.id).r,
@@ -283,7 +284,7 @@ export class CareService {
       if (action === 'reject') {
         if (!['PENDING', 'FAILED'].includes(f.status)) throw new ConflictException()
         f.status = 'CANCELLED'
-        f.failure_reason = reason?.trim() || 'CSKH từ chối'
+        f.failure_reason = reason?.trim() || 'Quản trị viên từ chối'
         c.status = 'REJECTED'
         c.resolved_at = now
       } else {

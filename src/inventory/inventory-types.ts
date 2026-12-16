@@ -49,6 +49,8 @@ export interface PurchaseOrderDetail {
   sent_at: string | null
   shortage_resolution: 'EMERGENCY_PO' | 'SHORTAGE_P6' | null
   items: PurchaseOrderItem[]
+  pricing_status?: 'PRICED' | 'MISSING_PRICE'
+  estimated_total_vnd?: number | null
 }
 
 export interface InventoryLot {

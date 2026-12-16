@@ -4,6 +4,7 @@ import { loadCatalog } from '../catalog/catalog.repository'
 import { loadInventory } from '../inventory/inventory.repository'
 import { rows } from '../database/rows'
 import type { PlanningBomResponse } from './planning-types'
+import { purchaseOrderPricing } from '../inventory/pricing'
 
 export async function planningInputs(manager: EntityManager) {
   const catalog = await loadCatalog(manager)
@@ -29,6 +30,7 @@ export async function lockedPlan(
   const ingredients = await rows(manager, 'ingredients')
   return {
     plan,
+    bom_waste_pct: materials.length ? Math.round((1 - materials[0].yield_rate) * 10000) / 100 : 0,
     batches: batches.map((b) => ({
       id: b.id,
       delivery_day_plan_id: plan.id,
@@ -37,7 +39,7 @@ export async function lockedPlan(
       meal_slot: b.meal_slot,
       portion_factor: b.portion_factor,
       planned_portions: b.planned_portions,
-      status: 'PLANNED',
+      status: b.status,
     })),
     materials: materials.map((m) => {
       const i = ingredients.find((i) => i.id === m.ingredient_id)!
@@ -53,10 +55,10 @@ export async function lockedPlan(
         supplier_name: p.supplier_name,
         delivery_day_plan_id: plan.id,
         po_type: p.po_type,
-        status: 'DRAFT',
+        status: p.status,
         expected_date: p.expected_date,
         item_count: p.items.length,
-        estimated_total_vnd: 0,
+        ...purchaseOrderPricing(p),
       })),
   } as unknown as PlanningBomResponse
 }

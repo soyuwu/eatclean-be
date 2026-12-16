@@ -19,7 +19,7 @@ export async function loadBatch(manager: EntityManager, id: string) {
   const plan = await manager.findOneByOrFail(DeliveryDayPlansEntity, { id: batch.delivery_day_plan_id })
   const material_lots = await manager.query(
     `SELECT b.id,b.production_batch_id,b.inventory_lot_id,b.used_qty,
-    l.lot_code,l.expiry_date::text,i.name AS ingredient_name,i.unit FROM batch_material_lots b
+    l.lot_code,l.expiry_date::text,l.ingredient_id,i.name AS ingredient_name,i.unit FROM batch_material_lots b
     JOIN inventory_lots l ON l.id=b.inventory_lot_id JOIN ingredients i ON i.id=l.ingredient_id
     WHERE b.production_batch_id=$1 ORDER BY b.id`,
     [id],
@@ -27,6 +27,9 @@ export async function loadBatch(manager: EntityManager, id: string) {
   return {
     ...batch,
     delivery_date: plan.delivery_date,
+    material_requirements: await rows(manager, 'production_batch_requirements', {
+      where: { production_batch_id: id }, order: { ingredient_id: 'ASC' },
+    }),
     material_lots: material_lots.map((l: { used_qty: string }) => ({ ...l, used_qty: Number(l.used_qty) })),
   } as ProductionBatchDetail
 }
@@ -142,6 +145,7 @@ export async function saveDay(
   function dayRows({ production: p }: FulfillmentDay) {
     return {
       production_batches: p.batches,
+      production_batch_requirements: p.batches.flatMap((b) => b.material_requirements),
       cold_storage_slots: p.cold_storage_slots.map((s) => ({ ...s, delivery_day_plan_id: planId })),
       order_packings: p.packings,
       order_packing_items: p.packings.flatMap((p) => p.items),

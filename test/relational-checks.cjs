@@ -110,7 +110,7 @@ async function staffChecks(api, roles, catalog, pool) {
   const routes = [
     ...contract.matchAll(/^\| (GET|POST|PUT|PATCH|DELETE) \| \/api(\/(?:admin|webhooks)\/[^ ]+) \|/gm),
   ].filter(([, , route]) => route !== '/webhooks/sepay') // SePay uses its own API key, not staff sessions.
-  assert.equal(routes.length, 47)
+  assert.equal(routes.length, 48)
   for (const [, method, pattern] of routes) {
     const path = pattern.replace(/:\w+/g, 'fixture')
     const body = method === 'GET' ? undefined : {}
@@ -308,14 +308,14 @@ async function relationalChecks(api, roles, pool, catalog, order, extra, bag, da
     { table_name: 'notification_outbox', column_name: 'payload' },
     { table_name: 'survey_results', column_name: 'result' },
   ])
-  assert.equal(pool.entityMetadatas.length, 47)
+  assert.equal(pool.entityMetadatas.length, 48)
   assert.equal(
     (
       await pool.query(
         "SELECT count(*)::int AS n FROM pg_constraint WHERE contype='f' AND connamespace='public'::regnamespace",
       )
     )[0].n,
-    66,
+    68,
   )
   console.log(
     'PASS: historical pricing, payment attempts, survey, default addresses, reviews, cross-plan PO allocation, FEFO ownership and relational constraints',

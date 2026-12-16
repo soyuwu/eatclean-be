@@ -110,7 +110,8 @@ export async function lockPlan(
       status: 'DRAFT',
       expected_date: plan.delivery_date,
       item_count: needed.length,
-      estimated_total_vnd: 0,
+      estimated_total_vnd: null,
+      pricing_status: 'MISSING_PRICE',
     })
   }
   const prod: ProductionPackingData = {
@@ -131,8 +132,15 @@ export async function lockPlan(
         core_temp_c: null,
         qc_note: null,
         cooked_at: null,
+        qc_checked_at: null,
         expiry_date: null,
         material_lots: [],
+        material_requirements: (state.recipes[b.dish_id] ?? []).map((line) => ({
+          id: b.id + ':' + line.ingredient_id,
+          production_batch_id: b.id,
+          ingredient_id: line.ingredient_id,
+          required_qty: line.qty_per_portion * b.portion_factor * b.planned_portions,
+        })),
       }
     }),
   }

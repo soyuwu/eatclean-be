@@ -127,6 +127,8 @@ API tạo nhân sự `POST /api/admin/users` yêu cầu `password` dài 8–256 
 
 ## Kiểm thử và kết nối frontend
 
+Bản sửa Round 2 bổ sung quyền đọc mẻ cho kho, quyền thao tác hoàn tiền cho ADMIN, kiểm tra QC theo định mức nguyên liệu và ngày nấu, cùng API nhập giá PO nháp. Xem [contract Round 2](docs/API_CONTRACT.md#round-2-backend-fixes--2026-12-16) để tích hợp API giá PO, mã lỗi QC và trạng thái KPI. Chạy migration mới trước khi khởi động API đã cập nhật. Sáu KPI chưa triển khai vẫn trả null kèm `kpi_status`, không phải giá trị 0.
+
 ```sh
 npm run test:unit
 npm run test:contract
@@ -152,7 +154,7 @@ Lần build Docker đã báo ba cảnh báo mức moderate. Dùng `npm audit` đ
 
 ## Tài liệu liên quan
 
-- [Hướng dẫn gọi API cho Frontend](API_FRONTEND_GUIDE.md): đủ 88 endpoint GET/POST/PUT/PATCH/DELETE, quyền truy cập, tham số, body, response và ví dụ gọi từng API.
+- [Hợp đồng API cho Frontend](docs/API_CONTRACT.md): 89 endpoint và thay đổi quyền, QC, giá PO, KPI trong Round 2.
 - [Kiến trúc](docs/ARCHITECTURE.md) và [hợp đồng API](docs/API_CONTRACT.md).
 - [Schema quan hệ](docs/database/FINAL_SCHEMA.md), [hướng dẫn migration](docs/database/MIGRATIONS.md) và [báo cáo kiểm chứng](docs/database/VERIFICATION_REPORT.md).
 

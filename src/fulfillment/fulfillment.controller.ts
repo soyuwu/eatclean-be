@@ -7,7 +7,7 @@ import { FulfillmentService } from './fulfillment.service'
 export class FulfillmentController {
   constructor(private readonly service: FulfillmentService) {}
 
-  @Roles('ADMIN', 'PACKER', 'KITCHEN')
+  @Roles('ADMIN', 'PACKER', 'KITCHEN', 'WAREHOUSE')
   @Get('admin/production-packing')
   production(@Query('delivery_date') date: string) {
     return this.service.production(date)

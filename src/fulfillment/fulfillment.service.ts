@@ -9,7 +9,7 @@ import { randomUUID } from 'node:crypto'
 import type { EntityManager } from 'typeorm'
 import { AccountRepository } from '../account/account.repository'
 import type { Principal } from '../auth/authorization'
-import { addDays, toIsoDate } from '../catalog/schedule'
+import { businessDate, recordQuality, requirePortionable } from './quality'
 import { FulfillmentRepository, type FulfillmentDay } from './production.repository'
 import type { DeliveryStatus } from '../orders/types'
 import type { SimulatedWebhookEvent } from './dispatch-types'
@@ -103,24 +103,11 @@ export class FulfillmentService {
   }
 
   async qc(id: string, input: { core_temp_c: number; qc_note: string }) {
-    if (!Number.isFinite(input.core_temp_c) || typeof input.qc_note !== 'string')
+    if (!input || !Number.isFinite(input.core_temp_c) || typeof input.qc_note !== 'string')
       throw new BadRequestException()
     return this.repository.edit('batch', id, (s) => {
       const b = batch(s, id)
-      if (b.status === 'PORTIONED') throw new ConflictException()
-      b.core_temp_c = input.core_temp_c
-      b.qc_note = input.qc_note.trim()
-      if (input.core_temp_c > 5) {
-        b.status = 'IN_PROGRESS'
-        return { passed: false, message: 'Nhiệt độ lõi vượt 5°C.' }
-      }
-      b.status = 'QC_PASSED'
-      b.cooked_at = new Date().toISOString()
-      b.expiry_date = [
-        toIsoDate(addDays(new Date(), b.shelf_life_days)),
-        ...b.material_lots.flatMap((l) => (l.expiry_date ? [l.expiry_date] : [])),
-      ].sort()[0]
-      return { passed: true, message: 'Đã ghi nhận QC.' }
+      return recordQuality(b, input)
     })
   }
 
@@ -128,8 +115,7 @@ export class FulfillmentService {
     return this.repository.edit('batch', id, (s) => {
       const b = batch(s, id)
       if (b.status === 'PORTIONED') return
-      if (b.status !== 'QC_PASSED' || !b.expiry_date || b.expiry_date < b.delivery_date)
-        throw new ConflictException()
+      requirePortionable(b)
       b.status = 'PORTIONED'
     })
   }
@@ -162,7 +148,7 @@ export class FulfillmentService {
         const matching = day.batches.filter((b) => b.dish_name === item.dish_name)
         if (
           matching.some(
-            (b) => b.status !== 'PORTIONED' || !b.expiry_date || b.expiry_date < day.delivery_date,
+            (b) => b.status !== 'PORTIONED' || !b.expiry_date || b.expiry_date < day.delivery_date || b.expiry_date < businessDate(new Date()),
           )
         )
           throw new ConflictException('Batch must be portioned and within shelf life on the delivery date')
