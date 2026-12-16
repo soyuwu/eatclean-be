@@ -170,17 +170,26 @@ test('EXPECTED #11: BOM respects configured waste 0 and 3 percent', () => {
   assert.equal(materialsFor(plan, state)[0].gross_qty, 10.31)
 })
 
-test('unimplemented KPI percentages remain null with explicit availability', async () => {
+test('KPI percentages return null without denominator and expose calculation windows', async () => {
+  const query = async sql => {
+    if (sql.includes('paid_orders AS')) return [{ numerator: '0', denominator: 0, base_numerator: '0', base_denominator: 0 }]
+    if (sql.includes('WITH actual AS')) return [{ cost_vnd: null, cost_source: 'NO_DATA' }]
+    if (sql.includes('waste_value')) return [{ waste_value: '0', input_value: '0', missing_cost_count: 0 }]
+    return [{ numerator: 0, denominator: 0 }]
+  }
   const service = new DashboardService({ paidOrders: async () => [] }, {
-    source: { manager: { find: async () => [], findOneBy: async () => null } },
+    source: { manager: { find: async () => [], query, findOneBy: async () => null } },
   })
   const { kpi, kpi_status } = await service.dashboard('2026-12-21')
   const keys = ['food_cost_pct', 'material_waste_pct', 'packing_error_pct',
     'on_time_delivery_pct', 'reorder_rate_pct', 'support_sla_48h_pct']
   for (const key of keys) {
     assert.equal(kpi[key], null)
-    assert.equal(kpi_status[key], 'NOT_IMPLEMENTED')
   }
+  assert.equal(kpi_status.food_cost_pct, 'NO_DATA')
+  assert.equal(kpi_status.material_waste_pct, 'ROLLING_30_DAYS')
+  assert.equal(kpi_status.reorder_rate_pct, 'ROLLING_90_DAYS')
+  assert.equal(kpi_status.support_sla_48h_pct, 'ROLLING_30_DAYS')
 })
 
 test('authorized refund approval still requires payment simulation enabled', async t => {

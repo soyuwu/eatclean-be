@@ -8,8 +8,8 @@ export class DashboardController {
 
   @Roles('ADMIN')
   @Get('dashboard')
-  dashboard(@Query('delivery_date') date: string) {
-    return this.service.dashboard(date)
+  dashboard(@Query('delivery_date') date: string, @Query('kpi_month') kpiMonth?: string) {
+    return this.service.dashboard(date, kpiMonth)
   }
 
   @Roles('ADMIN', 'KITCHEN', 'WAREHOUSE')
