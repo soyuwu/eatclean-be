@@ -253,6 +253,8 @@ export class CareService {
       applyBank(c, b)
       if (b.decision === 'ACCEPT_REFUND') {
         if(c.reason_code==='CUSTOMER_ABSENT') throw new ConflictException('Ineligible delivery failure')
+        if (!c.refund_bank_bin || !c.refund_account_no || !c.refund_account_name)
+          throw new BadRequestException('Refund bank details required')
         if (!c.refunds.some((f) => ['PENDING', 'FAILED'].includes(f.status))) newRefund(c, r)
       } else {
         c.refunds.forEach((f) => {

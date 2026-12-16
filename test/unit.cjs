@@ -501,3 +501,74 @@ test('MailService configures Brevo STARTTLS, escapes HTML and never throws on be
     false,
   )
 })
+
+test('CSKH cannot create a refund until the support case has complete bank details', async () => {
+  const { CareService } = require('../dist/admin/care.service')
+  const createService = () => {
+    const supportCase = {
+      id: 'case-1',
+      case_code: 'CS-case-1',
+      case_type: 'DELIVERY_FAILED',
+      order_id: 'order-1',
+      order_code: 'EC-1',
+      order_delivery_id: 'delivery-1',
+      delivery_code: 'DL-1',
+      delivery_date: '2026-12-17',
+      reason_code: null,
+      status: 'OPEN',
+      description: 'Giao hàng thất bại',
+      image_url: null,
+      refund_bank_bin: null,
+      refund_account_no: null,
+      refund_account_name: null,
+      handled_by_user_id: null,
+      created_at: new Date().toISOString(),
+      resolved_at: null,
+      estimated_refund_amount: 100,
+      items: [],
+      refunds: [],
+    }
+    const account = {
+      cases: [supportCase],
+      orders: [{
+        order: { id: 'order-1', order_code: 'EC-1', ship_to_name: 'Customer', ship_to_phone: '0900000000' },
+        payment: { id: 'payment-1', status: 'PAID', amount: 100 },
+        order_deliveries: [{ id: 'delivery-1', delivery_fee: 100 }],
+      }],
+    }
+    const service = new CareService(
+      { transaction: work => work({}) },
+      {
+        lockMatching: async () => account,
+        save: async () => {},
+      },
+    )
+    return { service, supportCase }
+  }
+  const principal = { id: 'cskh-1', role: 'CSKH' }
+
+  {
+    const { service, supportCase } = createService()
+    await assert.rejects(
+      service.resolve(principal, supportCase.id, {
+        decision: 'ACCEPT_REFUND',
+        delivery_failed_reason: 'CARRIER_FAULT',
+      }),
+      error => error.getStatus() === 400,
+    )
+    assert.equal(supportCase.refunds.length, 0)
+  }
+
+  {
+    const { service, supportCase } = createService()
+    const result = await service.resolve(principal, supportCase.id, {
+      decision: 'ACCEPT_REFUND',
+      delivery_failed_reason: 'CARRIER_FAULT',
+      refund_bank_bin: '970436',
+      refund_account_no: '123456789',
+      refund_account_name: 'CUSTOMER',
+    })
+    assert.equal(result.refunds[0].status, 'PENDING')
+    assert.equal(result.refunds[0].account_no, '123456789')
+  }
+})
