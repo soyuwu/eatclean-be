@@ -12,7 +12,7 @@ Source commit 3a4f5c1. Production adds /api globally. The adjacent frontend chec
 | GET | /api/add-on-products | 200 |  | CatalogController |
 | GET | /api/admin/catalog-system | 200 |  | AdminCatalogController |
 | GET | /api/admin/consultations | 200 |  | CareController |
-| GET | /api/admin/dashboard | 200 | Query delivery_date string | DashboardController |
+| GET | /api/admin/dashboard | 200 | Query delivery_date string (YYYY-MM-DD); optional kpi_month string (YYYY-MM) | DashboardController |
 | GET | /api/admin/delivery-dispatch | 200 | Query delivery_date string | FulfillmentController |
 | GET | /api/admin/orders | 200 |  | CareController |
 | GET | /api/admin/planning | 200 | Query delivery_date string | DashboardController |
@@ -147,9 +147,65 @@ Approve and send return **409 `PO_PRICE_REQUIRED`** until every line has a valid
 
 ### Dashboard and planning metadata
 
-- Six unimplemented percentage KPIs remain null, as explicitly agreed. Dashboard adds a sibling `kpi_status` object with each of those KPI keys mapped to `NOT_IMPLEMENTED`. Do not compare a null KPI to a threshold or display a success badge.
+- All six percentage KPIs are implemented; formulas, time windows, and response metadata are documented in [Dashboard KPI contract](#dashboard-kpi-contract). A null KPI means its ratio cannot be calculated from the available data, not zero or success. Do not compare a null KPI to a threshold or display a success badge.
 - Planning adds `bom_waste_pct`. Open plans use the current setting; locked plans derive it from their persisted material yield. FE should replace the hard-coded “+3%” label with this value.
 - Cutoff messages are Vietnamese, including idempotent repeat responses.
+
+### Dashboard KPI contract
+
+This section describes the current implementation in [DashboardService](../src/dashboard/dashboard.service.ts), [KPI helpers](../src/dashboard/kpi.ts), and [DashboardController](../src/dashboard/dashboard.controller.ts), superseding the earlier deferred-KPI notes.
+
+**Request:** `GET /api/admin/dashboard?delivery_date=2026-12-16&kpi_month=2026-12` (ADMIN only).
+
+- `delivery_date` is required and must be a valid calendar date in `YYYY-MM-DD` format. Let D denote this date.
+- `kpi_month` is optional, in `YYYY-MM` format, and defaults to the current month in `Asia/Ho_Chi_Minh`, independently of D. It controls AOV and its previous-month comparison only, not the six percentage KPIs.
+- Invalid date or month values return HTTP 400. Timestamp-based day/month boundaries use `Asia/Ho_Chi_Minh`.
+- Rolling windows include D: 30 days means D-29 through D; 90 days means D-89 through D. These are calendar days, not business days.
+
+#### Six percentage KPIs
+
+Every formula below is multiplied by 100. Ratios retain full precision; the backend does not round them.
+
+| Response key | Numerator | Denominator | Window |
+|---|---|---|---|
+| `food_cost_pct` | Ingredient cost for the delivery plan: actual usage if present, otherwise planned cost | Allocated package revenue plus addon revenue for eligible deliveries, excluding shipping | D |
+| `material_waste_pct` | Value of stock movements with reason `DISCARD_EXPIRED` or `DISCARD_DAMAGED` | Value of movements with reason `ISSUE_TO_KITCHEN`, `DISCARD_EXPIRED`, or `DISCARD_DAMAGED` | 30 days by `moved_at` |
+| `packing_error_pct` | Distinct eligible deliveries with a missing packing item or a non-rejected missing/wrong-item complaint | Distinct deliveries with status `PACKED`, `OUT_FOR_DELIVERY`, `DELIVERED`, or `FAILED` | D by `delivery_date` |
+| `on_time_delivery_pct` | Distinct delivered deliveries with an active shipment's `DELIVERED` event on D between 06:00 and 08:00 inclusive | Distinct deliveries with status `DELIVERED` or `FAILED` | D by `delivery_date` |
+| `reorder_rate_pct` | Customers with at least two distinct paid, non-cancelled orders within the window | Customers with at least one such order within the window | 90 days by order `placed_at` |
+| `support_sla_48h_pct` | Complaints with status `RESOLVED` or `REJECTED`, a non-null `resolved_at`, and resolution duration <=48 hours | Complaints resolved/rejected with a non-null `resolved_at`, plus complaints still `OPEN` and older than 48 hours at the end of D | 30 days by complaint `created_at` |
+
+Calculation details:
+
+- **Food cost:** actual cost is `SUM(batch_material_lots.used_qty * unit_cost)` for batches belonging to D's plan. Only when no actual material rows exist does the calculation fall back to `SUM(delivery_day_plan_materials.gross_qty * unit_cost)`. Actual unit cost comes from the inventory lot's purchase-order item; if absent, it falls back to the latest received lot with a known price for the same ingredient. Planned pricing prefers the latest priced lot whose PO is `PARTIALLY_RECEIVED` or `RECEIVED`, otherwise the latest priced lot. Any missing unit cost in the selected actual/planned source makes cost unavailable; there is no partial-cost result.
+- **Food revenue:** eligible orders have a `PAID` payment and are not `CANCELLED`; cancelled deliveries are excluded. Each delivery contributes `package_price / total_number_of_deliveries_in_the_order`, plus `SUM(quantity * unit_price)` for its `ADDON` items matched by `day_sequence`. The allocation divisor includes all deliveries in the order. Shipping is excluded and refunds are not deducted from this denominator. The current revenue loop processes only the five-business-day volume window, so a weekend D contributes no revenue and the food-cost ratio is null.
+- **Waste:** values are monetary (`qty * unit_cost`), not physical quantities. Unit-cost fallback is the same as actual food cost. The denominator is kitchen issues plus discards, not inventory receipts. A missing unit cost on any included movement makes the ratio unavailable.
+- **Packing:** a delivery is erroneous if any associated packing item has `is_missing`, or it has a `COMPLAINT` with reason `MISSING_ITEM`/`WRONG_ITEM` and status other than `REJECTED`. An open complaint already counts. Multiple errors on one delivery count once.
+- **Delivery:** the time window is fixed at 06:00-08:00 local time. Deliveries still in progress are excluded from the denominator; failed deliveries are included.
+- **Reorder:** the window uses order placement time, not payment time. Eligibility requires a `PAID` payment; this query does not exclude orders based on refunds.
+- **Support:** rejected complaints count as handled. Open complaints not yet older than 48 hours are excluded from the denominator. The age cutoff is midnight immediately after D, not the current instant. The query reads current statuses and resolution timestamps; it does not reconstruct a historical status snapshot or restrict resolution timestamps to D.
+- Latest-price fallbacks are not bounded by D, so historical cost results can change after later receipts or price updates.
+
+#### AOV and response metadata
+
+- `kpi.aov_vnd` is the selected month's net paid amount divided by its eligible paid-payment row count. Net amount is payment amount minus associated `SUCCEEDED` refunds. The query includes `PAID` payments on non-cancelled orders, excludes fully refunded payments, and selects the month by `paid_at`. Refund amounts are not restricted to the selected month. The SQL counts payment rows rather than `COUNT(DISTINCT order_id)`.
+- `kpi_metrics.aov_vnd` exposes `numerator`, `denominator`, `value`, and previous-month `base_numerator`, `base_denominator`, `base_value`. `kpi_metrics.aov_growth_pct` is `(current_AOV - previous_AOV) / previous_AOV * 100`; it is null when either AOV is unavailable or the previous AOV is nonpositive.
+- `kpi_period` contains `start_date`, `end_date`, and `timezone: 'Asia/Ho_Chi_Minh'` for the selected **AOV month only**. It is not the reporting period for all six percentage KPIs.
+- `kpi` exposes the six nullable percentage values. `kpi_metrics` exposes each ratio's `numerator`, `denominator`, and nullable `rate_pct`; food cost additionally exposes nullable `cost_vnd` and `cost_source`.
+- A denominator <=0 produces `null`, not zero. Missing food-cost data or missing ingredient prices also produce null ratios; in those unavailable-cost cases the ratio helper returns placeholder `numerator: 0, denominator: 0`, not measured zero cost.
+
+| `kpi_status` key | Returned status |
+|---|---|
+| `food_cost_pct` | `ACTUAL`, `ESTIMATED`, `MISSING_UNIT_COST`, or `NO_DATA` |
+| `material_waste_pct` | `MISSING_UNIT_COST` when any included movement lacks a price; otherwise `ROLLING_30_DAYS` |
+| `packing_error_pct`, `on_time_delivery_pct` | `DAY` |
+| `reorder_rate_pct` | `ROLLING_90_DAYS` |
+| `support_sla_48h_pct` | `ROLLING_30_DAYS` |
+| `aov_vnd` | `PAID_AMOUNT_MINUS_SUCCEEDED_REFUNDS` |
+
+These statuses describe the source or calculation window, not whether a KPI meets a target. A window status can accompany a null ratio when its denominator is zero. `NOT_IMPLEMENTED` is no longer emitted for these KPIs.
+
+**Data access:** each dashboard request executes seven parameterized raw SQL aggregate queries (AOV plus six KPIs) through TypeORM `EntityManager.query`, launched with `Promise.all`. The [PostgreSQL DataSource](../src/database/data-source.ts) uses the `pg` driver underneath; the dashboard does not call `pg.Pool.query` directly. Additional queries load paid orders, packages, and plan status. SQL computes aggregates; TypeScript computes the final ratios and allocated revenue. This path has no KPI cache or precomputed KPI table, and the dashboard request does not wrap all reads in one shared transaction snapshot.
 
 ## Staff passwords and catalog seed — 2026-12-15
 
@@ -174,7 +230,7 @@ Compatibility: the old FE create-user form must add `password`; requests without
 
 Catalog seed now adds demo ingredient quantities for the eight built-in dishes and repairs their missing recipes on a repeated seed. It preserves existing recipes and skips dishes whose names were changed. Ingredients are reused by name; conflicting units abort and roll back the seed rather than mixing units. New seeded menus are published only when their stored dishes have recipes and valid kcal/macros. Existing menus remain untouched. Quantities are demo fixtures in kg per standard portion; they need kitchen review before operational use. Run the rebuilt seed command once against an existing development database to backfill legacy empty recipes; no schema migration is needed.
 
-The six dashboard percentage KPIs remain `null` by request; their formulas are deferred. FE null rendering, date selection, form validation and other UI changes are outside this fix.
+The earlier deferral of the six dashboard percentage KPIs is superseded by the implemented [Dashboard KPI contract](#dashboard-kpi-contract). Null rendering remains necessary for unavailable data; this documentation update does not change frontend behavior.
 
 ## SePay webhook
 

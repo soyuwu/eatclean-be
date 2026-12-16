@@ -1,33 +1,281 @@
-# EatClean Backend
+﻿# EatClean Backend
 
-Backend cung cấp API cho danh mục, tài khoản, khảo sát TDEE, đơn hàng, kho, giao hàng và chăm sóc khách hàng. API mặc định chạy tại `http://localhost:3000/api`.
+API cho danh mục món ăn, khảo sát TDEE, tài khoản, đặt suất ăn, thanh toán, kho, bếp, giao hàng và chăm sóc khách hàng.
 
-## Công nghệ và phiên bản
+**Chọn một cách chạy local:** dùng [Docker Compose](#docker) nếu muốn khởi động cả API và PostgreSQL mà không cài Node.js. Dùng [Node.js trực tiếp](#node) nếu cần sửa mã nguồn, tạo admin mẫu hoặc chạy kiểm thử tích hợp.
 
-| Thành phần | Phiên bản và cách sử dụng |
-|---|---|
-| Node.js | **22.17.1** cho máy phát triển và Docker. Dockerfile dùng `node:22.17.1-bookworm-slim`. |
-| npm | **10.9.2** đi kèm Node 22.17.1. Chạy `npm ci` để cài đúng `package-lock.json`. |
-| NestJS | NestJS 11, HTTP qua Express, có bộ lập lịch `@nestjs/schedule`. Lockfile hiện ghi `@nestjs/core` 11.2.12. |
-| TypeScript | 5.9.3, với `@types/node` tương ứng Node 22 theo lockfile. |
-| PostgreSQL | 17, lưu dữ liệu quan hệ. |
-| TypeORM | 0.3.31 theo lockfile. Migration tạo schema, seed tạo dữ liệu tham chiếu. |
-| Các thư viện khác | `pg` 8.23.1, RxJS, class-validator, class-transformer và Nodemailer. |
-| Docker | Docker Engine hoặc Docker Desktop và Docker Compose v2. |
+## Mục lục
 
-Các phiên bản package cụ thể được quản lý trong `package-lock.json`. Kiểm tra công cụ trên máy bằng `node --version` và `npm --version`.
+1. [Stack công nghệ](#stack)
+2. [Chạy local bằng Docker Compose](#docker)
+3. [Chạy local bằng Node.js và PostgreSQL](#node)
+4. [Migration và rollback](#migration)
+5. [Áp dụng seed và tạo admin](#seed)
+6. [Kiểm tra API và kết nối frontend](#api)
+7. [Kiểm thử](#test)
+8. [SePay và email SMTP](#services)
+9. [Xử lý lỗi thường gặp](#errors)
 
-## Cấu hình môi trường
+<a id="stack"></a>
+## 1. Stack công nghệ
 
-Tạo file cấu hình trong thư mục backend:
+| Thành phần | Công nghệ | Vai trò |
+| --- | --- | --- |
+| Môi trường chạy | Node.js 22.17.1, npm 10.9.2 | Chạy API, CLI và các bộ test |
+| Ngôn ngữ | TypeScript 5.9.3 | Biên dịch từ `src/` sang `dist/` |
+| HTTP | NestJS 11, Express | Định tuyến và xử lý yêu cầu |
+| Dữ liệu | PostgreSQL 17, TypeORM 0.3, pg 8 | Lưu dữ liệu, quản lý schema bằng migration |
+| Xử lý dữ liệu đầu vào | class-validator, class-transformer | Kiểm tra và chuyển đổi kiểu dữ liệu |
+| Tác vụ nền và email | @nestjs/schedule, Nodemailer | Lập lịch và gửi email qua SMTP |
+| Container | Docker, Compose v2 | Đóng gói API và chạy PostgreSQL |
+
+Xem [package.json](./package.json) để tra lệnh npm và [package-lock.json](./package-lock.json) để tra phiên bản đã khóa. Chạy các lệnh bên dưới từ thư mục gốc của repository.
+
+<a id="docker"></a>
+## 2. Chạy local bằng Docker Compose
+
+Cài và khởi động Docker Desktop hoặc Docker Engine có Compose v2. Kiểm tra bằng `docker compose version`.
+
+### Tạo cấu hình
+
+Nếu chưa có `.env`, sao chép [.env.example](./.env.example):
 
 ```powershell
+# PowerShell
 Copy-Item .env.example .env
 ```
 
-Trên Linux hoặc macOS dùng `cp .env.example .env`. Mở `.env`, điền `POSTGRES_PASSWORD` khi dùng Docker và điều chỉnh `FRONTEND_ORIGIN` nếu frontend chạy ở địa chỉ khác. Các biến SMTP chỉ cần khi gửi email đặt lại mật khẩu. Hai biến `ENABLE_PAYMENT_SIMULATION` và `ENABLE_CARRIER_SIMULATION` bật chức năng mô phỏng khi đặt bằng `true`. Xem comment trong [.env.example](.env.example) để biết từng biến.
+Trên macOS/Linux: `cp .env.example .env`. Điền mật khẩu riêng vào `POSTGRES_PASSWORD`. Giữ nguyên các biến khác nếu chưa cần tích hợp dịch vụ ngoài. Không commit thông tin đăng nhập.
 
-Docker Compose đọc `.env` và truyền các biến đã khai báo trong Compose vào container. Khi chạy Node trực tiếp, ứng dụng đọc biến từ môi trường shell, vì vậy cần đặt các biến trước khi chạy lệnh.
+### Khởi tạo lần đầu
+
+Chạy lần lượt, chỉ chuyển bước khi lệnh trước thành công:
+
+```sh
+docker compose build api
+docker compose up -d --wait db
+docker compose run --rm --no-deps api node dist/database/cli.js migrate
+docker compose run --rm --no-deps api node dist/database/cli.js seed
+docker compose up -d --wait api
+```
+
+Hai container chạy một lần sẽ in `migrate completed` và `seed completed`. Sau đó mở [API health](http://127.0.0.1:3000/api/health).
+
+Theo [docker-compose.yaml](./docker-compose.yaml), API mở ở `127.0.0.1:3000`. Database `eatclean` chỉ truy cập được trong mạng Compose qua `db:5432`. Để chạy SQL, dùng `docker compose exec db psql -U eatclean -d eatclean`.
+
+### Các lần chạy sau
+
+```sh
+docker compose up -d --wait
+docker compose ps
+docker compose logs -f api db
+```
+
+Nhấn Ctrl+C để thoát chế độ xem log. Dùng `docker compose down` để dừng và giữ dữ liệu. **Thêm `-v` sẽ xóa volume chứa database.** PostgreSQL chỉ dùng mật khẩu khởi tạo khi volume còn trống.
+
+Khi mã nguồn thay đổi, chạy lại quy trình khởi tạo từ bước build để image chứa mã mới. Có thể bỏ qua bước seed nếu không cần cập nhật dữ liệu mẫu.
+
+<a id="node"></a>
+## 3. Chạy local bằng Node.js và PostgreSQL
+
+Cài Node.js theo [.nvmrc](./.nvmrc), npm và PostgreSQL 17 có công cụ `psql`. Khởi động PostgreSQL trên máy. Cách này không dùng service `db` của Compose vì service đó không mở cổng ra máy host.
+
+### Bước 1: Cài thư viện và build
+
+```sh
+node --version
+npm --version
+npm ci
+npm run build
+```
+
+Kết quả phiên bản mong đợi là `v22.17.1` và `10.9.2`. Nếu dùng NVM for Windows, chạy `nvm install 22.17.1` rồi `nvm use 22.17.1` trước khi cài thư viện.
+
+### Bước 2: Tạo database riêng
+
+Kết nối bằng tài khoản quản trị PostgreSQL: `psql -h 127.0.0.1 -U postgres -d postgres`. Trong psql, chạy các lệnh sau một lần. Nếu đã có role `eatclean`, bỏ qua hai dòng đầu và dùng mật khẩu hiện có.
+
+```sql
+CREATE ROLE eatclean LOGIN;
+\password eatclean
+CREATE DATABASE eatclean_local_dev OWNER eatclean;
+COMMENT ON DATABASE eatclean_local_dev IS 'EatClean isolated fixture';
+\q
+```
+
+Lệnh `\password` yêu cầu nhập mật khẩu tương tác. Dòng `COMMENT` đánh dấu database local dành riêng cho phát triển, cần khi tạo admin mẫu hoặc rollback. Không gắn dấu này cho database dùng chung hay production.
+
+### Bước 3: Khai báo kết nối
+
+Các script npm **không tự đọc `.env`**. Đặt biến trong terminal sẽ chạy CLI và API. Với PowerShell:
+
+```powershell
+$env:NODE_ENV = 'development'
+$env:PGHOST = '127.0.0.1'
+$env:PGPORT = '5432'
+$env:PGDATABASE = 'eatclean_local_dev'
+$env:PGUSER = 'eatclean'
+$env:PGPASSWORD = '<mật khẩu vừa đặt>'
+$env:FRONTEND_ORIGIN = 'http://localhost:5173'
+```
+
+Với Bash hoặc Zsh:
+
+```sh
+export NODE_ENV=development PGHOST=127.0.0.1 PGPORT=5432
+export PGDATABASE=eatclean_local_dev PGUSER=eatclean
+export PGPASSWORD='<mật khẩu vừa đặt>'
+export FRONTEND_ORIGIN=http://localhost:5173
+```
+
+Thay giá trị trong dấu `<...>`. Kiểm tra đúng database và user trước khi migration:
+
+```sh
+psql -c "SELECT current_database(), current_user;"
+```
+
+### Bước 4: Tạo schema, nạp dữ liệu và chạy API
+
+```sh
+npm run db:migrate
+npm run db:seed
+npm start
+```
+
+Giữ terminal này mở và [kiểm tra API](#api). Nhấn Ctrl+C để dừng. Khi mở terminal mới, khai báo lại biến ở bước 3. Sau khi sửa TypeScript, chạy lại `npm run build` rồi khởi động lại API vì `npm start` chạy JavaScript đã biên dịch, không tự theo dõi thay đổi.
+
+<a id="migration"></a>
+## 4. Migration và rollback
+
+[TypeORM](./src/database/data-source.ts) tắt cả `synchronize` và `migrationsRun`. Khởi động API không tự cập nhật schema. Migration đầu tiên cần schema trống; các lần sau TypeORM chỉ áp dụng những migration chưa ghi nhận.
+
+Sau khi kéo mã mới, chạy `npm ci` nếu dependency thay đổi, sau đó:
+
+```sh
+npm run build
+npm run db:migrate
+psql -c "SELECT id, name FROM migrations ORDER BY id DESC;"
+```
+
+Nếu dùng Docker, thực hiện bước build và migrate ở [mục 2](#docker), rồi chạy truy vấn trong psql của container. Xem mã nguồn tại [migrations](./src/database/migrations) và [CLI](./src/database/cli.ts).
+
+**Rollback:** dừng API, kiểm tra database đích và sao lưu dữ liệu cần giữ. Mỗi lần chạy `npm run db:revert` chỉ hoàn tác migration mới nhất, có thể làm mất bảng hoặc dữ liệu. Dùng `npm run db:migrate` để áp dụng lại schema, không phải để khôi phục dữ liệu đã mất.
+
+Rollback và seed admin chỉ hoạt động khi [điều kiện cách ly](./src/database/isolation.ts) đều thỏa mãn:
+
+- `NODE_ENV` là `development` hoặc `test`; host là `127.0.0.1`, `localhost` hoặc `::1`.
+- Tên database khớp `^eatclean_[a-z0-9_]+_(test|dev)$`, ví dụ `eatclean_local_dev`.
+- Database có comment chính xác `EatClean isolated fixture`.
+
+Compose mặc định dùng `production`, host `db` và database `eatclean`, nên chỉ dùng được migration và seed thông thường. Để rollback hoặc tạo admin mẫu, dùng [môi trường Node.js local](#node).
+
+<a id="seed"></a>
+## 5. Áp dụng seed và tạo admin
+
+Chạy `npm run db:seed` sau migration. Trên database mới, [seed](./src/database/seed.ts) tạo 6 vai trò, 9 gói ăn, 4 tuần thực đơn với 60 mục, cùng công thức mẫu cho 8 món. Kiểm tra bằng SQL:
+
+```sql
+SELECT (SELECT COUNT(*) FROM roles) AS roles,
+       (SELECT COUNT(*) FROM packages) AS packages,
+       (SELECT COUNT(*) FROM weekly_menus) AS weeks,
+       (SELECT COUNT(*) FROM menu_items) AS items,
+       (SELECT COUNT(DISTINCT dish_id) FROM recipe_items) AS dishes_with_recipes;
+```
+
+Chạy lại cùng mốc ngày để bổ sung công thức thiếu mà không ghi đè công thức và thực đơn đã có. Seed bỏ qua món đã đổi tên. Nếu nguyên liệu trùng tên nhưng khác đơn vị kg, giao dịch seed sẽ rollback. Định lượng mẫu cần được bếp xác nhận trước khi dùng thực tế.
+
+### Chọn ngày làm mốc
+
+Mặc định seed dùng ngày hiện tại. Để tái tạo cùng kỳ thực đơn, truyền ngày hợp lệ dạng `YYYY-MM-DD`. Ví dụ với PowerShell:
+
+```powershell
+$env:SEED_DATE = '2026-12-14'
+npm run db:seed
+Remove-Item Env:SEED_DATE
+```
+
+Với Docker, truyền trực tiếp vào container chạy seed:
+
+```sh
+docker compose run --rm --no-deps -e SEED_DATE=2026-12-14 api node dist/database/cli.js seed
+```
+
+### Tạo admin phát triển (tùy chọn)
+
+Seed mặc định không tạo admin. Trong terminal đã cấu hình ở mục 3, truyền đồng thời email hợp lệ và mật khẩu ít nhất 8 ký tự:
+
+```powershell
+$env:SEED_ADMIN_EMAIL = 'admin@example.test'
+$env:SEED_ADMIN_PASSWORD = '<thay bằng mật khẩu riêng>'
+npm run db:seed
+Remove-Item Env:SEED_ADMIN_EMAIL, Env:SEED_ADMIN_PASSWORD
+```
+
+Nếu email đã tồn tại, seed không đổi mật khẩu hoặc nâng quyền tài khoản đó.
+
+<a id="api"></a>
+## 6. Kiểm tra API và kết nối frontend
+
+Mở [GET /api/health](http://localhost:3000/api/health) hoặc chạy trong terminal khác:
+
+```sh
+curl http://localhost:3000/api/health
+```
+
+Khi API kết nối được PostgreSQL, phản hồi là HTTP 200:
+
+```json
+{"status":"ok","database":"up"}
+```
+
+Health check chỉ xác nhận kết nối, không xác nhận dữ liệu seed. Trong `.env.local` của frontend, đặt:
+
+```env
+VITE_USE_MOCK=false
+VITE_API_BASE_URL=http://localhost:3000/api
+```
+
+Chạy `npm run dev` trong dự án frontend. Nếu frontend dùng cổng khác, sửa `FRONTEND_ORIGIN` của backend cho khớp cả giao thức, host và cổng, rồi khởi động lại. Xem [hợp đồng API](./docs/API_CONTRACT.md) để tra endpoint, phân quyền và mã lỗi.
+
+<a id="test"></a>
+## 7. Kiểm thử
+
+Sau khi cài dependency trên máy, chạy:
+
+```sh
+npm run build
+npm run test:unit
+npm run test:contract
+```
+
+Test tích hợp cần một PostgreSQL local riêng. Trong psql với quyền quản trị, tạo role test có quyền tạo database và database gốc:
+
+```sql
+CREATE ROLE eatclean_test_runner LOGIN CREATEDB;
+\password eatclean_test_runner
+CREATE DATABASE eatclean_local_test OWNER eatclean_test_runner;
+COMMENT ON DATABASE eatclean_local_test IS 'EatClean isolated fixture';
+\q
+```
+
+Trong một terminal PowerShell riêng:
+
+```powershell
+$env:NODE_ENV = 'test'
+$env:PGHOST = '127.0.0.1'
+$env:PGPORT = '5432'
+$env:PGDATABASE = 'eatclean_local_test'
+$env:PGUSER = 'eatclean_test_runner'
+$env:PGPASSWORD = '<mật khẩu role test>'
+npm run test:integration
+```
+
+[Fixture kiểm thử](./test/isolated-database.cjs) tự tạo database con, chạy migration, seed và xóa database con khi kết thúc. Không cần seed thủ công database gốc.
+
+<a id="services"></a>
+## 8. SePay và email SMTP
+
+Khi chạy Docker, sửa `.env` rồi chạy `docker compose up -d api`. Khi chạy Node trực tiếp, đặt các biến tương ứng trong shell trước khi khởi động. Để mô phỏng thanh toán hoặc giao hàng ở local, đặt `ENABLE_PAYMENT_SIMULATION` hoặc `ENABLE_CARRIER_SIMULATION` thành `true`.
 
 ### SePay webhook
 
@@ -55,7 +303,7 @@ ngrok chạy trong lúc kiểm thử. Khi cấu hình thêm `SEPAY_BANK_CODE` (v
 Backend dùng chung `MailModule` (`nodemailer` qua SMTP) cho **đặt lại mật khẩu** (`POST /api/auth/forgot-password`)
 và **email xác nhận thanh toán tự động** ngay sau khi webhook SePay xác nhận đơn (`PAID`/`CONFIRMED`).
 
-Để bật gửi mail với Brevo (gói miễn phí 300 mail/ngày), lấy thông tin tại **Brevo → SMTP & API → SMTP** và điền
+Để bật gửi mail với Brevo, lấy thông tin tại **Brevo → SMTP & API → SMTP** và điền
 vào `.env`:
 
 ```env
@@ -70,92 +318,20 @@ Email xác nhận thanh toán chạy ở chế độ best-effort (không chặn 
 cấu hình hoặc gặp sự cố tạm thời). Riêng yêu cầu đặt lại mật khẩu bắt buộc cấu hình `SMTP_HOST`, `MAIL_FROM`
 và `PUBLIC_API_URL`.
 
-## Chạy bằng Docker Compose
+<a id="errors"></a>
+## 9. Xử lý lỗi thường gặp
 
-Cài Docker Desktop hoặc Docker Engine cùng Compose v2, sau đó khởi động Docker. Trong thư mục backend, dùng database và volume mới dành cho môi trường này. Sau khi cấu hình `.env`, chạy:
+| Triệu chứng | Cách xử lý |
+| --- | --- |
+| Không tìm thấy `dist/main.js` hoặc `dist/database/cli.js` | Chạy `npm ci` rồi `npm run build` tại thư mục gốc. |
+| `ECONNREFUSED` hoặc không phân giải được host `db` | Kiểm tra PostgreSQL đang chạy. Dùng `127.0.0.1` cho PostgreSQL cài trên máy; tên `db` chỉ dùng trong Compose. |
+| `password authentication failed` | Kiểm tra `PGUSER`, `PGPASSWORD` hoặc mật khẩu đã dùng khi tạo volume Docker. Đổi `.env` không đổi mật khẩu trong volume cũ. |
+| `Initial migration requires an empty schema` | Kiểm tra database đích. Nếu đã có bảng từ hệ thống khác, tạo database mới thay vì xóa bảng. |
+| `relation ... does not exist` | Chạy migration trên đúng database mà API đang kết nối. |
+| Seed admin hoặc rollback bị từ chối | Đối chiếu tên database, host, môi trường và comment với [mục 4](#migration). |
+| Cổng 3000 đang được sử dụng | Dừng API đang chạy hoặc đổi `PORT` khi chạy Node trực tiếp và cập nhật URL của frontend. |
+| VS Code báo lỗi import `node:crypto` | Kiểm tra phiên bản Node, chạy `npm ci`, chọn **TypeScript: Select TypeScript Version → Use Workspace Version** và khởi động lại TS Server. |
 
-```sh
-docker compose build api
-docker compose up -d --wait db
-docker compose run --rm --no-deps api node dist/database/cli.js migrate
-docker compose run --rm --no-deps api node dist/database/cli.js seed
-docker compose up -d --wait api
-```
+## 10. Giấy phép
 
-Mở `http://localhost:3000/api/health`. Khi API kết nối được database, phản hồi là HTTP 200 với `{"status":"ok","database":"up"}`. API được ánh xạ vào loopback của máy. PostgreSQL chạy trong mạng Compose và dữ liệu nằm trong volume `postgres_data`.
-
-Một số lệnh thường dùng:
-
-```sh
-docker compose ps
-docker compose logs -f api db
-docker compose up -d --build
-docker compose down
-docker compose exec db psql -U eatclean -d eatclean
-```
-
-`docker compose down` giữ volume dữ liệu. Tùy chọn `-v` xóa volume. Mật khẩu trong `.env` được PostgreSQL sử dụng khi khởi tạo volume lần đầu.
-
-## Chạy bằng Node.js
-
-Cài Node 22.17.1 và PostgreSQL 17. Tạo một database PostgreSQL **mới**, tài khoản có quyền tạo bảng và quyền sở hữu phù hợp. Nếu dùng NVM for Windows, chọn phiên bản Node bằng `nvm use 22.17.1`, mở terminal mới và kiểm tra lại `node --version` và `npm --version`.
-
-Ví dụ PowerShell sau giả định PostgreSQL đang lắng nghe trên máy tại cổng 5432 và database `eatclean_dev` đã được tạo. Thay user và mật khẩu bằng thông tin của database phát triển:
-
-```powershell
-$env:PGHOST = '127.0.0.1'
-$env:PGPORT = '5432'
-$env:PGDATABASE = 'eatclean_dev'
-$env:PGUSER = 'eatclean'
-$env:PGPASSWORD = '<mật khẩu PostgreSQL>'
-$env:FRONTEND_ORIGIN = 'http://localhost:5173'
-
-npm ci
-npm run build
-npm run db:migrate
-npm run db:seed
-npm start
-```
-
-Migration ban đầu yêu cầu schema trống. Seed tạo vai trò, danh mục và các tuần thực đơn. Có thể đặt `SEED_DATE` theo dạng `YYYY-MM-DD` trước lệnh seed để tạo dữ liệu theo cùng mốc ngày. Khi chạy Node trực tiếp, PostgreSQL phải có địa chỉ và cổng truy cập được từ máy. Service `db` trong Compose mặc định chỉ mở cho các container cùng mạng.
-
-Seed bổ sung công thức mẫu cho tám món mặc định, tính theo kg mỗi khẩu phần chuẩn. Chạy lại seed sau khi build để bổ sung công thức còn thiếu trong database phát triển cũ; công thức đã có và thực đơn đã có được giữ nguyên. Món đã đổi tên không được tự gán công thức mẫu; nguyên liệu trùng tên nhưng khác đơn vị sẽ làm seed báo lỗi và rollback. Thực đơn seed mới chỉ công bố khi đủ công thức và dinh dưỡng. Các định lượng mẫu cần được bếp xác nhận trước khi dùng vận hành.
-
-API tạo nhân sự `POST /api/admin/users` yêu cầu `password` dài 8–256 ký tự. API `PUT /api/admin/users/:id` cho phép đổi password; bỏ field này để giữ nguyên mật khẩu. Xem [contract cập nhật](docs/API_CONTRACT.md#staff-passwords-and-catalog-seed--2026-12-15). FE hiện cần bổ sung ô mật khẩu khi tạo tài khoản.
-
-Để tạo tài khoản quản trị phát triển, truyền đồng thời `SEED_ADMIN_EMAIL` và `SEED_ADMIN_PASSWORD` khi chạy seed. Thao tác này yêu cầu database phát triển hoặc kiểm thử trên loopback có dấu xác nhận môi trường riêng. Xem [hướng dẫn migration và seed](docs/database/MIGRATIONS.md).
-
-## Kiểm thử và kết nối frontend
-
-Bản sửa Round 2 bổ sung quyền đọc mẻ cho kho, quyền thao tác hoàn tiền cho ADMIN, kiểm tra QC theo định mức nguyên liệu và ngày nấu, cùng API nhập giá PO nháp. Xem [contract Round 2](docs/API_CONTRACT.md#round-2-backend-fixes--2026-12-16) để tích hợp API giá PO, mã lỗi QC và trạng thái KPI. Chạy migration mới trước khi khởi động API đã cập nhật. Sáu KPI chưa triển khai vẫn trả null kèm `kpi_status`, không phải giá trị 0.
-
-```sh
-npm run test:unit
-npm run test:contract
-```
-
-Test tích hợp cần một PostgreSQL kiểm thử riêng có tên và dấu xác nhận theo hướng dẫn. Test tạo và xóa database con của fixture. Các bước thiết lập và lệnh chạy có trong [hướng dẫn kiểm thử database](docs/database/MIGRATIONS.md).
-
-Để kết nối frontend, đặt `VITE_USE_MOCK=false` và `VITE_API_BASE_URL=http://localhost:3000/api` trong `.env.local` của frontend, sau đó chạy frontend bằng `npm run dev`. Nếu Vite dùng origin khác `http://localhost:5173`, cập nhật `FRONTEND_ORIGIN` của backend.
-
-## Những lỗi đã gặp
-
-### NVM báo chưa chọn Node
-
-Thông báo `No active Node.js version is configured` xuất hiện khi NVM chưa kích hoạt một bản Node. Kiểm tra các bản đã cài bằng `nvm list`, chạy `nvm install 22.17.1` nếu cần, rồi chạy `nvm use 22.17.1`. Mở terminal mới và kiểm tra lại `node --version`, `npm --version`.
-
-### VS Code gạch đỏ import `node:crypto`, `node:path` hoặc `node:util`
-
-Đây là các module có sẵn của Node. Dự án đã khai báo `@types/node`. Sau khi chọn Node, chạy `npm ci` và `npm run build`. Trong VS Code mở Command Palette, chọn **TypeScript: Select TypeScript Version**, sau đó chọn **Use Workspace Version**. Nếu dấu đỏ còn xuất hiện, chạy **TypeScript: Restart TS Server** và kiểm tra thông báo cụ thể khi rê chuột vào import.
-
-### npm báo cảnh báo bảo mật
-
-Lần build Docker đã báo ba cảnh báo mức moderate. Dùng `npm audit` để xem chi tiết và đánh giá cập nhật dependency trước khi áp dụng. Kết quả audit có thể thay đổi theo thời gian.
-
-## Tài liệu liên quan
-
-- [Hợp đồng API cho Frontend](docs/API_CONTRACT.md): 89 endpoint và thay đổi quyền, QC, giá PO, KPI trong Round 2.
-- [Kiến trúc](docs/ARCHITECTURE.md) và [hợp đồng API](docs/API_CONTRACT.md).
-- [Schema quan hệ](docs/database/FINAL_SCHEMA.md), [hướng dẫn migration](docs/database/MIGRATIONS.md) và [báo cáo kiểm chứng](docs/database/VERIFICATION_REPORT.md).
-
-Trên EC2, giữ Nginx chuyển tiếp `/api/...` tới `http://127.0.0.1:3000` và đặt `FRONTEND_ORIGIN` theo origin HTTPS của frontend.
+Dự án được phát hành theo [giấy phép MIT](./LICENSE).
