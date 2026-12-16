@@ -51,6 +51,9 @@ export class ProductionBatchesEntity {
   @Column('timestamptz', { nullable: true, transformer: isoInstant })
   cooked_at!: string | null
 
+  @Column('timestamptz', { nullable: true, transformer: isoInstant })
+  qc_checked_at!: string | null
+
   @Column('date', { nullable: true })
   expiry_date!: string | null
 
@@ -74,6 +77,31 @@ export class ProductionBatchesEntity {
 
   @Column('integer')
   shelf_life_days!: number
+}
+
+@Entity('production_batch_requirements')
+@Unique('uq_production_batch_requirements_1', ['production_batch_id', 'ingredient_id'])
+@Check('ck_production_batch_requirements_1', 'required_qty > 0')
+export class ProductionBatchRequirementsEntity {
+  @PrimaryColumn('text')
+  id!: string
+
+  @Column('text')
+  production_batch_id!: string
+
+  @ManyToOne('ProductionBatchesEntity', { nullable: false, onDelete: 'RESTRICT', onUpdate: 'CASCADE' })
+  @JoinColumn({ name: 'production_batch_id', foreignKeyConstraintName: 'fk_batch_requirements_batch' })
+  production_batch_relation?: ProductionBatchesEntity | null
+
+  @Column('text')
+  ingredient_id!: string
+
+  @ManyToOne('IngredientsEntity', { nullable: false, onDelete: 'RESTRICT', onUpdate: 'CASCADE' })
+  @JoinColumn({ name: 'ingredient_id', foreignKeyConstraintName: 'fk_batch_requirements_ingredient' })
+  ingredient_relation?: import('./inventory.entities').IngredientsEntity | null
+
+  @Column('numeric', { transformer: numericValue })
+  required_qty!: number
 }
 
 @Entity('batch_material_lots')

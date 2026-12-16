@@ -101,16 +101,16 @@ async function allocationChecks(api, roles, pool, days) {
   )
 }
 
-async function staffChecks(api, roles, catalog) {
+async function staffChecks(api, roles, catalog, pool) {
   const { ADMIN: admin, CUSTOMER: user, WAREHOUSE: warehouse } = roles
   const contract = require('node:fs').readFileSync(
-    require('node:path').join(__dirname, '../docs/refactor/API_CONTRACT.md'),
+    require('node:path').join(__dirname, '../docs/API_CONTRACT.md'),
     'utf8',
   )
   const routes = [
     ...contract.matchAll(/^\| (GET|POST|PUT|PATCH|DELETE) \| \/api(\/(?:admin|webhooks)\/[^ ]+) \|/gm),
-  ]
-  assert.equal(routes.length, 47)
+  ].filter(([, , route]) => route !== '/webhooks/sepay') // SePay uses its own API key, not staff sessions.
+  assert.equal(routes.length, 48)
   for (const [, method, pattern] of routes) {
     const path = pattern.replace(/:\w+/g, 'fixture')
     const body = method === 'GET' ? undefined : {}
@@ -123,12 +123,43 @@ async function staffChecks(api, roles, catalog) {
     email: 'new-staff@example.test',
     full_name: 'New staff',
     phone: null,
+    password: 'staff-password-1215',
   }
+  await api(admin, '/admin/users', 'POST', { ...staff, password: undefined }, 400)
+  for (const password of ['short', '', null, 12345678, ['password'], 'x'.repeat(257)])
+    await api(admin, '/admin/users', 'POST', { ...staff, password }, 400)
+  await api(user, '/admin/users', 'POST', staff, 403)
   const created = await api(admin, '/admin/users', 'POST', staff)
   assert.ok(!Object.hasOwn(created, 'password_hash'))
-  const changed = await api(admin, '/admin/users/' + created.id, 'PUT', { ...staff, role_code: 'PACKER' })
+  assert.ok(!Object.hasOwn(created, 'password'))
+  const firstLogin = await api('', '/auth/login', 'POST', { email: staff.email, password: staff.password })
+  assert.equal(firstLogin.role.code, 'KITCHEN')
+  const changed = await api(admin, '/admin/users/' + created.id, 'PUT', { ...staff, password: undefined, role_code: 'PACKER' })
   assert.equal(changed.role_code, 'PACKER')
+  await api(firstLogin.access_token, '/admin/production-packing?delivery_date=2026-12-15', 'GET', undefined, 401)
+  const secondLogin = await api('', '/auth/login', 'POST', { email: staff.email, password: staff.password })
+  assert.equal(secondLogin.role.code, 'PACKER')
+  await api(admin, '/admin/users/' + created.id, 'PUT', { ...staff, password: '' }, 400)
+  await api(admin, '/admin/users/' + created.id, 'PATCH', { password: 'unsupported-password' }, 400)
+  const resetToken = 'a'.repeat(64)
+  const resetHash = require('node:crypto').createHash('sha256').update(resetToken).digest('hex')
+  await pool.query("INSERT INTO password_resets(account_id,token_hash,expires_at) VALUES($1,$2,now()+interval '20 minutes')", [created.id, resetHash])
+  const newPassword = 'changed-password-1215'
+  await api(admin, '/admin/users/' + created.id, 'PUT', { ...staff, role_code: 'CSKH', password: newPassword })
+  await api(secondLogin.access_token, '/admin/support-cases', 'GET', undefined, 401)
+  await api('', '/auth/login', 'POST', { email: staff.email, password: staff.password }, 401)
+  await api('', '/auth/reset-password', 'POST', { token: resetToken, password: 'obsolete-reset-password' }, 400)
+  const careLogin = await api('', '/auth/login', 'POST', { email: staff.email, password: newPassword })
+  assert.equal(careLogin.role.code, 'CSKH')
+  await api(careLogin.access_token, '/admin/support-cases')
   await api(admin, '/admin/users/' + created.id, 'PATCH', { status: 'LOCKED' }, 204)
+  await api('', '/auth/login', 'POST', { email: staff.email, password: newPassword }, 401)
+  const self = { ...staff, email: 'self-admin@example.test', role_code: 'ADMIN' }
+  const selfCreated = await api(admin, '/admin/users', 'POST', self)
+  const selfLogin = await api('', '/auth/login', 'POST', { email: self.email, password: self.password })
+  await api(selfLogin.access_token, '/admin/users/' + selfCreated.id, 'PUT', { ...self, password: newPassword })
+  await api(selfLogin.access_token, '/admin/catalog-system', 'GET', undefined, 401)
+  await api('', '/auth/login', 'POST', { email: self.email, password: newPassword })
   const pack = await api(admin, '/admin/packages', 'POST', {
     ...catalog.packages[0],
     code: 'REGRESSION',
@@ -222,7 +253,7 @@ async function staffChecks(api, roles, catalog) {
 
 async function relationalChecks(api, roles, pool, catalog, order, extra, bag, days) {
   const { ADMIN: admin, CUSTOMER: user } = roles
-  await staffChecks(api, roles, catalog)
+  await staffChecks(api, roles, catalog, pool)
   await profileChecks(api, user, catalog.delivery_zones[0], catalog.allergens[0])
   const review = { order_delivery_id: bag.order_delivery_id, rating: 4, comment: 'Good' }
   const savedReview = await api(user, '/reviews', 'POST', review)
@@ -277,14 +308,14 @@ async function relationalChecks(api, roles, pool, catalog, order, extra, bag, da
     { table_name: 'notification_outbox', column_name: 'payload' },
     { table_name: 'survey_results', column_name: 'result' },
   ])
-  assert.equal(pool.entityMetadatas.length, 47)
+  assert.equal(pool.entityMetadatas.length, 48)
   assert.equal(
     (
       await pool.query(
         "SELECT count(*)::int AS n FROM pg_constraint WHERE contype='f' AND connamespace='public'::regnamespace",
       )
     )[0].n,
-    66,
+    68,
   )
   console.log(
     'PASS: historical pricing, payment attempts, survey, default addresses, reviews, cross-plan PO allocation, FEFO ownership and relational constraints',

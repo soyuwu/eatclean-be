@@ -1,6 +1,6 @@
 import { Body, Controller, HttpCode, Param, Patch, Post, Put } from '@nestjs/common'
 import { CurrentUser, Roles, type Principal } from '../auth/authorization'
-import { UsersService, type UserInput } from './users.service'
+import { UsersService, type CreateUserInput, type UserInput } from './users.service'
 
 @Controller('admin/users')
 export class UsersController {
@@ -8,7 +8,7 @@ export class UsersController {
 
   @Roles('ADMIN')
   @Post()
-  create(@CurrentUser() principal: Principal, @Body() b: UserInput) {
+  create(@CurrentUser() principal: Principal, @Body() b: CreateUserInput) {
     return this.service.create(principal, b)
   }
 

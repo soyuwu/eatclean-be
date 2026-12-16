@@ -10,6 +10,7 @@ import {
 } from '../catalog/seed'
 import { ADD_ON_PRODUCTS, ZONE_DELIVERY_FEES } from '../catalog/add-ons'
 import { requireIsolatedDatabase } from './isolation'
+import { SEED_RECIPES } from '../catalog/seed-recipes'
 
 export const roleNames = {
   CUSTOMER: 'Khách hàng',
@@ -24,8 +25,29 @@ async function insert(manager: EntityManager, table: EntityTarget<ObjectLiteral>
   if (rows.length) await manager.createQueryBuilder().insert().into(table).values(rows).orIgnore().execute()
 }
 
+async function seedRecipes(manager: EntityManager) {
+  for (const dish of CATALOG_DISHES) {
+    const stored = await manager.findOneBy<ObjectLiteral>('dishes', { id: dish.id })
+    // Do not overwrite recipes or attach a demo recipe to a dish renamed by an operator.
+    if (stored?.name !== dish.name || await manager.countBy('recipe_items', { dish_id: dish.id })) continue
+    for (const [name, qty_per_portion] of SEED_RECIPES[dish.id]) {
+      await insert(manager, 'ingredients', [{ id: randomUUID(), name, unit: 'kg' }])
+      const ingredient = await manager.findOneByOrFail<ObjectLiteral>('ingredients', { name })
+      if (ingredient.unit !== 'kg')
+        throw new Error(`Cannot seed recipe: ingredient ${name} must use kg; existing unit is ${ingredient.unit}`)
+      await insert(manager, 'recipe_items', [{
+        id: `${dish.id}-${ingredient.id}`,
+        dish_id: dish.id,
+        ingredient_id: ingredient.id,
+        qty_per_portion,
+      }])
+    }
+  }
+}
+
 export async function seed(source: DataSource, date: Date, admin?: { email: string; password: string }) {
   await source.transaction(async (manager) => {
+    await manager.query('SELECT pg_advisory_xact_lock(312, 2)')
     if (admin) {
       await requireIsolatedDatabase(manager)
       if (!/^\S+@\S+\.\S+$/.test(admin.email) || admin.password.length < 8)
@@ -64,6 +86,7 @@ export async function seed(source: DataSource, date: Date, admin?: { email: stri
         d.allergens.map((a) => ({ id: d.id + '-' + a.id, dish_id: d.id, allergen_id: a.id })),
       ),
     )
+    await seedRecipes(manager)
     await insert(
       manager,
       'add_on_products',
@@ -86,10 +109,15 @@ export async function seed(source: DataSource, date: Date, admin?: { email: stri
     await insert(manager, 'carriers', [
       { id: 'simulation', code: 'SIMULATED', name: 'Mô phỏng nội bộ', is_active: true },
     ])
+    const recipeDishIds = new Set((await manager.find('recipe_items')).map((r) => r.dish_id))
+    const readyDishIds = new Set((await manager.find('dishes'))
+      .filter((d) => recipeDishIds.has(d.id) && d.kcal > 0 && (d.protein_g > 0 || d.carb_g > 0 || d.fat_g > 0))
+      .map((d) => d.id))
     for (const menu of buildWeeklyMenus(date)) {
       // Leave published menus (including user edits) untouched on repeat initialization.
       if (await manager.countBy('weekly_menus', { id: menu.id })) continue
-      await insert(manager, 'weekly_menus', [menu])
+      const ready = menu.days.every((d) => d.items.every((i) => readyDishIds.has(i.dish.id)))
+      await insert(manager, 'weekly_menus', [{ ...menu, published_at: ready ? menu.published_at : null }])
       await insert(
         manager,
         'menu_items',

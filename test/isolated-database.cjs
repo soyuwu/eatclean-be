@@ -37,6 +37,53 @@ async function withIsolatedDatabase(run) {
       assert.deepEqual(originalCounts, [{ roles: 6, packages: 9, weeks: 4, items: 60 }])
       await seed(source, anchor)
       assert.deepEqual(await counts(), originalCounts)
+      const recipeCounts = await source.query(
+        'SELECT dish_id, count(*)::int AS lines FROM recipe_items GROUP BY dish_id ORDER BY dish_id',
+      )
+      assert.equal(recipeCounts.length, 8)
+      assert.ok(recipeCounts.every(r => r.lines > 0))
+      assert.deepEqual(await source.query(`SELECT m.id FROM weekly_menus m
+        JOIN menu_items mi ON mi.weekly_menu_id=m.id JOIN dishes d ON d.id=mi.dish_id
+        WHERE m.published_at IS NOT NULL AND (d.kcal<=0 OR
+          (d.protein_g<=0 AND d.carb_g<=0 AND d.fat_g<=0) OR
+          NOT EXISTS (SELECT 1 FROM recipe_items r WHERE r.dish_id=d.id))`), [])
+      const [edited] = await source.query('SELECT id,qty_per_portion FROM recipe_items ORDER BY id LIMIT 1')
+      await source.manager.update('recipe_items', edited.id, { qty_per_portion: 0.123 })
+      const missingDish = recipeCounts[1].dish_id
+      await source.manager.delete('recipe_items', { dish_id: missingDish })
+      await seed(source, anchor)
+      const [preserved] = await source.query('SELECT qty_per_portion FROM recipe_items WHERE id=$1', [edited.id])
+      assert.equal(Number(preserved.qty_per_portion), 0.123, 'seed must preserve an edited recipe')
+      assert.deepEqual(await source.query(
+        'SELECT dish_id, count(*)::int AS lines FROM recipe_items GROUP BY dish_id ORDER BY dish_id',
+      ), recipeCounts, 'seed must repair missing legacy recipes without duplicating lines')
+      await source.manager.update('recipe_items', edited.id, { qty_per_portion: edited.qty_per_portion })
+      // Exercise edited legacy data in a rollback-only transaction, preserving the workflow fixture.
+      const rollback = new Error('seed regression rollback')
+      await assert.rejects(source.transaction(async manager => {
+        const nested = { transaction: work => manager.transaction(work) }
+        const renamedId = recipeCounts[0].dish_id
+        await manager.update('dishes', renamedId, { name: 'Operator recipe pending' })
+        await manager.delete('recipe_items', { dish_id: renamedId })
+        await manager.query('DELETE FROM menu_items')
+        await manager.query('DELETE FROM weekly_menus')
+        await seed(nested, anchor)
+        assert.equal(await manager.countBy('recipe_items', { dish_id: renamedId }), 0)
+        assert.equal((await manager.findOneByOrFail('dishes', { id: renamedId })).name, 'Operator recipe pending')
+        const draftMenus = await manager.find('weekly_menus')
+        assert.equal(draftMenus.length, 4)
+        assert.ok(draftMenus.every(m => m.published_at === null), 'incomplete menus must remain drafts')
+        throw rollback
+      }), error => error === rollback)
+      await assert.rejects(source.transaction(async manager => {
+        const nested = { transaction: work => manager.transaction(work) }
+        const [line] = await manager.query('SELECT * FROM recipe_items ORDER BY id LIMIT 1')
+        await manager.update('ingredients', line.ingredient_id, { unit: 'g' })
+        await manager.delete('recipe_items', { dish_id: line.dish_id })
+        await assert.rejects(seed(nested, anchor), /existing unit is g/)
+        assert.equal(await manager.countBy('recipe_items', { dish_id: line.dish_id }), 0, 'failed seed must roll back all recipe lines')
+        throw rollback
+      }), error => error === rollback)
       assert.deepEqual((await source.driver.createSchemaBuilder().log()).upQueries, [])
       assert.equal(source.options.synchronize, false)
     } finally {

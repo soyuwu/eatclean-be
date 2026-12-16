@@ -28,6 +28,10 @@ export class InventoryService {
     return this.repository.edit((data) => inventory.approvePurchaseOrder({ inventory: data }, actor, id))
   }
 
+  async updatePurchaseOrderPrices(id: string, body: unknown) {
+    return this.repository.edit((data) => inventory.updatePurchaseOrderPrices({ inventory: data }, id, body))
+  }
+
   async sendPurchaseOrderToSupplier(id: string) {
     return this.repository.edit((data) => inventory.sendPurchaseOrderToSupplier({ inventory: data }, id))
   }

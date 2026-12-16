@@ -1,5 +1,5 @@
 import { BadRequestException, ConflictException, Injectable, NotFoundException } from '@nestjs/common'
-import { randomBytes, randomUUID } from 'node:crypto'
+import { randomUUID } from 'node:crypto'
 import type { AccountView } from '../account/account-view'
 import { AccountRepository } from '../account/account.repository'
 import type { RoleCode } from '../account/types'
@@ -23,7 +23,10 @@ function userRow(s: AccountView) {
   return { ...s.user, role_code: s.role.code, role_name: s.role.name }
 }
 
-export type UserInput = Pick<AdminUserItem, 'email' | 'full_name' | 'phone' | 'status' | 'role_code'>
+export type UserInput = Pick<AdminUserItem, 'email' | 'full_name' | 'phone' | 'status' | 'role_code'> & {
+  password?: string
+}
+export type CreateUserInput = UserInput & { password: string }
 
 @Injectable()
 export class UsersService {
@@ -35,6 +38,13 @@ export class UsersService {
 
   private async save(principal: Principal, id: string | undefined, b: Partial<UserInput>, partial: boolean) {
     const actor = principal.id
+    if (!b || typeof b !== 'object' || Array.isArray(b)) throw new BadRequestException('Invalid user')
+    if (partial && b.password !== undefined)
+      throw new BadRequestException('Use PUT /admin/users/:id to change a password')
+    if (!id || b.password !== undefined) {
+      if (typeof b.password !== 'string' || b.password.length < 8 || b.password.length > 256)
+        throw new BadRequestException('Password must contain 8 to 256 characters')
+    }
     if (
       !partial &&
       (typeof b.email !== 'string' ||
@@ -52,6 +62,7 @@ export class UsersService {
       throw new BadRequestException()
     if (id === actor && ((b.role_code && b.role_code !== 'ADMIN') || (b.status && b.status !== 'ACTIVE')))
       throw new ConflictException('Cannot disable your current admin account')
+    const passwordHash = b.password === undefined ? undefined : await hashPassword(b.password)
     const accountId = id ?? randomUUID()
     try {
       return await this.db.transaction(async (client) => {
@@ -97,14 +108,14 @@ export class UsersService {
           state.user.full_name = b.full_name!.trim()
           state.user.phone = b.phone ?? null
         }
-        if (id) await this.accountRepository.save(client, original, state)
-        else
-          await this.accountRepository.create(
-            client,
-            state,
-            await hashPassword(randomBytes(32).toString('hex')),
-          )
-        if (id && id !== actor) await this.sessions.revokeAccount(client, id)
+        if (id) {
+          await this.accountRepository.save(client, original, state)
+          if (passwordHash) {
+            await client.update('users', id, { password_hash: passwordHash })
+            await client.delete('password_resets', { account_id: id })
+          }
+        } else await this.accountRepository.create(client, state, passwordHash!)
+        if (id && (id !== actor || passwordHash)) await this.sessions.revokeAccount(client, id)
         return userRow(state)
       })
     } catch (e) {
@@ -113,7 +124,7 @@ export class UsersService {
     }
   }
 
-  create(principal: Principal, b: UserInput) {
+  create(principal: Principal, b: CreateUserInput) {
     return this.save(principal, undefined, b, false)
   }
 

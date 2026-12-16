@@ -16,6 +16,22 @@ import type {
   Supplier,
 } from './inventory-types'
 import { ReceiptDto } from './receipt.dto'
+import { purchaseOrderPricing, requirePurchaseOrderPrices, validUnitPrice } from './pricing'
+
+export function updatePurchaseOrderPrices(state: InventoryWork, id: string, input: unknown): PurchaseOrderDetail {
+  const po = state.inventory.purchase_orders.find((p) => p.id === id)
+  if (!po) throw new BadRequestException('Không tìm thấy PO.')
+  if (po.status !== 'DRAFT') throw new ConflictException('Chỉ được cập nhật đơn giá PO nháp.')
+  const items = (input as { items?: unknown } | null)?.items
+  if (!Array.isArray(items) || !items.length || items.some((i) =>
+    !i || typeof i.purchase_order_item_id !== 'string' || !validUnitPrice(i.unit_price)) ||
+    new Set(items.map((i) => i.purchase_order_item_id)).size !== items.length)
+    throw new BadRequestException('Danh sách đơn giá không hợp lệ. Đơn giá phải là số nguyên dương theo VND.')
+  if (items.some((i) => !po.items.some((line) => line.id === i.purchase_order_item_id)))
+    throw new BadRequestException('Dòng hàng không thuộc PO này.')
+  for (const item of items) po.items.find((i) => i.id === item.purchase_order_item_id)!.unit_price = item.unit_price
+  return { ...po, ...purchaseOrderPricing(po) }
+}
 
 interface InventoryWork {
   inventory: ProcurementInventoryData
@@ -35,6 +51,7 @@ export function approvePurchaseOrder(
     if (po.status !== 'DRAFT') {
       throw new BadRequestException('Chỉ đơn mua hàng ở trạng thái DRAFT mới được phê duyệt.')
     }
+    requirePurchaseOrderPrices(po)
     updated = {
       ...po,
       status: 'APPROVED',
@@ -55,6 +72,7 @@ export function sendPurchaseOrderToSupplier(state: InventoryWork, po_id: string)
     if (po.status !== 'APPROVED') {
       throw new BadRequestException('Chỉ PO đã được Admin duyệt (APPROVED) mới được xuất PDF & gửi NCC.')
     }
+    requirePurchaseOrderPrices(po)
     updated = {
       ...po,
       status: 'SENT',
@@ -182,6 +200,7 @@ export function resolvePoShortage(
 
   if (target.shortage_resolution || target.status !== 'PARTIALLY_RECEIVED')
     throw new ConflictException('No unresolved shortage')
+  if (strategy === 'EMERGENCY_PO') requirePurchaseOrderPrices(target)
   const updated: PurchaseOrderDetail = {
     ...target,
     shortage_resolution: strategy,
@@ -286,6 +305,7 @@ export function issueFefoToKitchen(state: InventoryWork, actor: string, payload:
     lot_code: lot.lot_code,
     ingredient_name: lot.ingredient_name,
     used_qty: payload.qty,
+    ingredient_id: lot.ingredient_id,
     unit: lot.unit,
     expiry_date: lot.expiry_date,
   })
@@ -326,9 +346,7 @@ export function createManualPurchaseOrder(
   payload: CreateManualPoPayload,
 ): PurchaseOrderDetail {
   if (
-    !Number.isSafeInteger(payload.unit_price) ||
-    payload.unit_price > 999999999999 ||
-    payload.unit_price < 0 ||
+    !validUnitPrice(payload.unit_price) ||
     !Number.isFinite(payload.ordered_qty) ||
     payload.ordered_qty <= 0 ||
     typeof payload.ingredient_name !== 'string' ||
@@ -376,6 +394,7 @@ export function createManualPurchaseOrder(
       },
     ],
   }
+  Object.assign(created, purchaseOrderPricing(created))
   data.purchase_orders.unshift(created)
 
   return created

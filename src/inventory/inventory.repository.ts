@@ -6,6 +6,7 @@ import { EntityManager } from 'typeorm'
 import { DatabaseService } from '../database.service'
 import { rows, omit, writeChanges } from '../database/rows'
 import type { ProcurementInventoryData } from './inventory-types'
+import { purchaseOrderPricing } from './pricing'
 
 export async function loadInventory(manager: EntityManager): Promise<ProcurementInventoryData> {
   const suppliers = await rows(manager, 'suppliers')
@@ -19,7 +20,7 @@ export async function loadInventory(manager: EntityManager): Promise<Procurement
     const i = ingredients.find((i) => i.id === id)!
     return { ingredient_name: i.name, unit: i.unit }
   }
-  return {
+  const result = {
     suppliers: suppliers.map((s) => omit(s, 'is_paused')),
     paused_supplier_ids: suppliers.filter((s) => s.is_paused).map((s) => s.id),
     purchase_orders: orders.map((po) => {
@@ -57,6 +58,8 @@ export async function loadInventory(manager: EntityManager): Promise<Procurement
       return { ...m, lot_code: lot.lot_code, ...ingredientInfo(lot.ingredient_id) }
     }),
   } as ProcurementInventoryData
+  result.purchase_orders = result.purchase_orders.map((po) => ({ ...po, ...purchaseOrderPricing(po) }))
+  return result
 }
 
 function inventoryRows(data: ProcurementInventoryData) {
