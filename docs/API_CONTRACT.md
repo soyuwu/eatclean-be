@@ -298,6 +298,18 @@ SMTP uses `SMTP_HOST`, `SMTP_PORT` (default 587), `MAIL_FROM`, and optional `SMT
 
 Password-reset sending is awaited. Payment confirmation sending is not awaited by the webhook and returns `false` internally if SMTP is absent or sending fails. There is no persistent email queue, retry worker, delivery receipt, or resend mechanism. Mail failure does not revert an already confirmed payment.
 
+## Customer order shipment details
+
+`GET /api/orders/me` and `GET /api/orders/:code` return a nullable `shipment` on each entry in `deliveries`. Delivery-schedule and cancellation responses use the same projection. Checkout responses are unchanged.
+
+- Select the active shipment for that delivery first. If none is active, select the latest by `booked_at DESC`, with `id DESC` as a deterministic tie-breaker. Return `null` only when the delivery has no shipment. This preserves tracking information for failed deliveries whose shipment is no longer active.
+- The object contains `id`, `order_delivery_id`, `carrier_id`, `carrier_code`, `carrier_name`, `tracking_code`, numeric `fee`, boolean `is_simulated`, nullable boolean `is_active`, `status`, and ISO timestamp `booked_at`. Carrier code/name come from `carriers`; operational retry/error fields and raw carrier event payloads are not exposed.
+- `fee` is the shipment's persisted fee, not the delivery's customer-facing `delivery_fee`. Delivery and shipment statuses remain distinct (for example, `OUT_FOR_DELIVERY` versus `IN_TRANSIT`).
+- Shipment lookup is batched and limited to delivery IDs belonging to the authenticated customer's selected order(s). No extra query is made for an empty order list.
+- The frontend shipment type accepts `SIMULATED` alongside `AHAMOVE` and `GRAB_EXPRESS`, and uses `boolean | null` for `is_active`. Internal simulation uses carrier code `SIMULATED`; it does not imply a live carrier integration.
+
+No database migration or reseeding is required for this response change.
+
 ## Carrier webhook simulation
 
 `POST /api/webhooks/carrier/simulate` belongs to `FulfillmentController`, not `WebhooksModule`. It requires a Bearer session with role `ADMIN` or `WAREHOUSE`, and `ENABLE_CARRIER_SIMULATION=true`. This is a staff simulation API; no real carrier callback endpoint is registered.

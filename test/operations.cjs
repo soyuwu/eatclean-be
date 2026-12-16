@@ -97,6 +97,31 @@ async function run() {
     const scheduled=await api(user,'/orders/'+code+'/delivery-schedule','PATCH',{start_delivery_date:date})
     assert.deepEqual(scheduled.deliveries.map(d=>d.delivery_date),days.map(d=>d.delivery_date))
     assert.ok(scheduled.order.rescheduled_at)
+    assert.ok(scheduled.deliveries.every(d => d.shipment === null))
+    // Verify the PostgreSQL selection rule without retaining synthetic shipment history.
+    const {loadCustomerShipments}=require('../dist/orders/shipment.repository')
+    const rollbackShipments=new Error('rollback shipment selection fixture')
+    await assert.rejects(pool.transaction(async manager=>{
+      const deliveryId=scheduled.deliveries[0].id
+      const common={order_delivery_id:deliveryId,carrier_id:'simulation',fee:18000,is_simulated:true}
+      await manager.insert('shipments',[
+        {...common,id:'selection-active',tracking_code:'SIM-selection-active',status:'BOOKED',is_active:true,booked_at:'2026-12-01T00:00:00Z'},
+        {...common,id:'selection-a',tracking_code:'SIM-selection-a',status:'CANCELLED',is_active:null,booked_at:'2026-12-02T00:00:00Z'},
+        {...common,id:'selection-z',tracking_code:'SIM-selection-z',status:'FAILED',is_active:null,booked_at:'2026-12-02T00:00:00Z'},
+      ])
+      let found=await loadCustomerShipments(manager,scheduled.deliveries.map(d=>d.id))
+      assert.equal(found.get(deliveryId).id,'selection-active','active takes precedence over newer inactive shipments')
+      assert.equal(found.get(deliveryId).carrier_code,'SIMULATED')
+      assert.equal(found.get(deliveryId).is_active,true)
+      assert.equal(found.get(deliveryId).fee,18000)
+      assert.equal(found.has(scheduled.deliveries[1].id),false)
+      await manager.update('shipments','selection-active',{is_active:null})
+      found=await loadCustomerShipments(manager,[deliveryId])
+      assert.equal(found.get(deliveryId).id,'selection-z','latest booking wins with deterministic ID tie-break')
+      assert.equal(found.get(deliveryId).status,'FAILED')
+      assert.equal(found.get(deliveryId).is_active,null)
+      throw rollbackShipments
+    }),error=>error===rollbackShipments)
     const bank={refund_bank_bin:'TEST',refund_account_name:'TEST',refund_account_no:'000000'}
     const [addon]=await api('', '/add-on-products')
     const extraItems=[...items,{item_type:'ADDON',add_on_product_id:addon.id,day_sequence:1,meal_slot:pkg.meal_slots[0].meal_slot,quantity:2,unit_price:1}]
@@ -212,9 +237,17 @@ async function run() {
       assert.notEqual(replacement.shipment_id,priorShipment)
       assert.equal(replacement.events[0].shipment_id,priorShipment)
       assert.equal((await pool.manager.findOneByOrFail('shipments',{id:priorShipment})).is_active,null)
+      const customerShipment=(await api(user,'/orders/'+code)).deliveries.find(d=>d.id===bag.order_delivery_id).shipment
+      assert.equal(customerShipment.id,replacement.shipment_id)
+      assert.equal(customerShipment.carrier_code,'SIMULATED')
+      assert.equal(customerShipment.is_active,true)
+      assert.equal(customerShipment.tracking_code,replacement.tracking_code)
+      const listedOrder=(await api(user,'/orders/me')).find(r=>r.order.order_code===code)
+      assert.deepEqual(listedOrder.deliveries.find(d=>d.id===bag.order_delivery_id).shipment,customerShipment)
       await api(warehouse,'/admin/deliveries/'+bag.order_delivery_id+'/retry-book','POST',{},204)
       for(const event of ['PICKED_UP','DELIVERED'])await api(warehouse,'/webhooks/carrier/simulate','POST',{order_delivery_id:bag.order_delivery_id,event})
       assert.equal((await api(user,'/orders/'+code)).deliveries[0].status,'DELIVERED')
+      assert.equal((await api(user,'/orders/'+code)).deliveries[0].shipment.status,'DELIVERED')
     } finally { productionTimers.reset() }
     const ticket=await api(user,'/consultations','POST',{topic:'Test',question:'Test consultation'})
     await api(care,'/admin/consultations/'+ticket.id+'/reply','POST',{reply:'Test reply'})

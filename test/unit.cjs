@@ -3,6 +3,60 @@ const test = require('node:test')
 const { getMinSelectableDeliveryDate, buildFiveDaySchedule, toIsoDate } = require('../dist/catalog/schedule')
 const { CatalogService } = require('../dist/catalog/catalog.service')
 const { AccountService } = require('../dist/account/account.service')
+const { OrdersService } = require('../dist/orders/orders.service')
+
+function shipmentFixture() {
+  const records = ['one', 'two'].map(id => ({
+    order: { id, order_code: id }, package_name: 'Package', package_code: 'P',
+    payment: { status: 'PAID', amount: 100000 },
+    order_deliveries: [{ id: 'delivery-' + id, day_sequence: 1, status: 'SCHEDULED' }],
+    order_items: [],
+  }))
+  const state = { orders: records, reviews: [] }
+  const calls = []
+  const shipment = {
+    id: 'shipment', order_delivery_id: 'delivery-one', carrier_id: 'simulation',
+    carrier_code: 'SIMULATED', carrier_name: 'Mô phỏng nội bộ', tracking_code: 'SIM-test',
+    fee: '18000', is_simulated: true, is_active: null, status: 'FAILED',
+    booked_at: new Date('2026-12-17T01:00:00Z'),
+  }
+  const manager = { query: async (sql, params) => { calls.push({ sql, params }); return [shipment] } }
+  const service = new OrdersService({ access: async (_scope, _header, action) => action(state, manager) }, {})
+  return { service, state, calls, manager }
+}
+
+test('customer order list batches shipments and retains failed shipments and unbooked deliveries', async () => {
+  const { service, calls } = shipmentFixture()
+  const result = await service.list('Bearer test')
+  assert.equal(calls.length, 1)
+  assert.deepEqual(calls[0].params, [['delivery-one', 'delivery-two']])
+  assert.equal(result[0].deliveries[0].shipment.status, 'FAILED')
+  assert.equal(result[0].deliveries[0].shipment.is_active, null)
+  assert.equal(result[0].deliveries[0].shipment.carrier_code, 'SIMULATED')
+  assert.equal(result[0].deliveries[0].shipment.fee, 18000)
+  assert.equal(result[0].deliveries[0].shipment.booked_at, '2026-12-17T01:00:00.000Z')
+  assert.equal(result[1].deliveries[0].shipment, null)
+  assert.equal(result[0].total_paid_amount, 100000)
+  assert.deepEqual(result[0].deliveries[0].meals, [])
+})
+
+test('customer detail scopes shipment lookup to the owned order and rejects unknown codes first', async () => {
+  const { service, calls } = shipmentFixture()
+  await assert.rejects(service.get('Bearer test', 'someone-elses-order'), error => error.getStatus() === 404)
+  assert.equal(calls.length, 0)
+  const result = await service.get('Bearer test', 'one')
+  assert.deepEqual(calls[0].params, [['delivery-one']])
+  assert.equal(result.deliveries[0].shipment.tracking_code, 'SIM-test')
+})
+
+test('empty customer order lists skip shipment queries; lookup failures are not reported as no shipment', async () => {
+  const { service, state, calls, manager } = shipmentFixture()
+  manager.query = async () => { throw new Error('shipment storage unavailable') }
+  await assert.rejects(service.get('Bearer test', 'one'), /shipment storage unavailable/)
+  state.orders = []
+  assert.deepEqual(await service.list('Bearer test'), [])
+  assert.equal(calls.length, 0)
+})
 
 test('the first delivery skips the weekend and a five-day package crosses weeks', () => {
   assert.equal(toIsoDate(getMinSelectableDeliveryDate(new Date(2026, 11, 3))), '2026-12-07')

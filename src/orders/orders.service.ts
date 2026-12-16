@@ -6,6 +6,7 @@ import {
   NotFoundException,
 } from '@nestjs/common'
 import { randomUUID } from 'node:crypto'
+import type { EntityManager } from 'typeorm'
 import type { AccountView } from '../account/account-view'
 import { AccountService } from '../account/account.service'
 import { CatalogService } from '../catalog/catalog.service'
@@ -13,7 +14,8 @@ import { buildFiveDaySchedule, isDeliveryDateDisabled, parseIsoDate, toIsoDate }
 import type { WeeklyMenu } from '../catalog/types'
 import { validateRequest } from '../validation/request-validation'
 import { buildSepayPaymentInstruction } from '../webhooks/sepay'
-import type { SubmitReviewRequest } from './detail'
+import type { CustomerShipment, SubmitReviewRequest } from './detail'
+import { loadCustomerShipments } from './shipment.repository'
 import { OrderLinesDto, OrderShippingDto } from './order.dto'
 import type { CheckoutOrderRecord, CreateOrderRequest } from './types'
 
@@ -23,7 +25,15 @@ function findOrder(state: AccountView, code: string) {
   return row
 }
 
-function detail(record: CheckoutOrderRecord, state: AccountView) {
+async function detail(
+  record: CheckoutOrderRecord,
+  state: AccountView,
+  manager: EntityManager,
+  shipments?: Map<string, CustomerShipment>,
+) {
+  const deliveryShipments = shipments ?? await loadCustomerShipments(
+    manager, record.order_deliveries.map((d) => d.id),
+  )
   const { order, package_name, package_code, payment } = record
   return {
     order,
@@ -33,7 +43,7 @@ function detail(record: CheckoutOrderRecord, state: AccountView) {
     total_paid_amount: payment.status === 'PAID' ? payment.amount : 0,
     deliveries: record.order_deliveries.map((d) => ({
       ...d,
-      shipment: null,
+      shipment: deliveryShipments.get(d.id) ?? null,
       review: state.reviews?.find((r) => r.order_delivery_id === d.id) ?? null,
       meals: record.order_items
         .filter((i) => i.day_sequence === d.day_sequence && i.item_type === 'DISH')
@@ -200,7 +210,13 @@ export class OrdersService {
   }
 
   list(h: string) {
-    return this.accounts.access('orders',h, (s) => (s.orders ?? []).map((r) => detail(r, s)))
+    return this.accounts.access('orders',h, async (s, manager) => {
+      const records = s.orders ?? []
+      const shipments = await loadCustomerShipments(
+        manager, records.flatMap((r) => r.order_deliveries.map((d) => d.id)),
+      )
+      return Promise.all(records.map((r) => detail(r, s, manager, shipments)))
+    })
   }
 
   checkout(h: string, code: string) {
@@ -221,14 +237,14 @@ export class OrdersService {
   }
 
   get(h: string, code: string) {
-    return this.accounts.access('orders',h, (s) => detail(findOrder(s, code), s))
+    return this.accounts.access('orders',h, (s, manager) => detail(findOrder(s, code), s, manager))
   }
 
   async reschedule(h: string, code: string, start: string) {
     const menus = (await this.catalog.getCatalog()).weekly_menus
     return this.accounts.access('orders',
       h,
-      (s) => {
+      (s, manager) => {
         const r = findOrder(s, code)
         if (
           toIsoDate(new Date(r.order.placed_at)) !== toIsoDate(new Date()) ||
@@ -238,7 +254,7 @@ export class OrdersService {
         const schedule = this.schedule(start, menus)
         r.order_deliveries.forEach((d, i) => (d.delivery_date = schedule[i].delivery_date))
         r.order.rescheduled_at = new Date().toISOString()
-        return detail(r, s)
+        return detail(r, s, manager)
       },
       true,
       () => this.schedule(start, menus).map((d) => d.delivery_date),
@@ -320,16 +336,16 @@ export class OrdersService {
   ) {
     return this.accounts.access('care',
       h,
-      (s) => {
+      (s, manager) => {
         const r = findOrder(s, code)
-        if (r.order.status === 'CANCELLED') return detail(r, s)
+        if (r.order.status === 'CANCELLED') return detail(r, s, manager)
         if (r.order.status === 'PLACED' && ['UNPAID', 'EXPIRED'].includes(r.payment.status)) {
           if (r.order_deliveries.some((d) => d.status !== 'SCHEDULED'))
             throw new ConflictException('Order already in fulfillment')
           r.order.status = 'CANCELLED'
           r.payment.status = 'CANCELLED'
           r.order_deliveries.forEach((d) => (d.status = 'CANCELLED'))
-          return detail(r, s)
+          return detail(r, s, manager)
         }
         const deadline = parseIsoDate(r.order_deliveries[0].delivery_date)
         deadline.setDate(deadline.getDate() - 3)
@@ -366,7 +382,7 @@ export class OrdersService {
         })
         r.order.status = 'CANCELLED'
         r.order_deliveries.forEach((d) => (d.status = 'CANCELLED'))
-        return detail(r, s)
+        return detail(r, s, manager)
       },
       true,
     )
