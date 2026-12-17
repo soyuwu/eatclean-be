@@ -75,6 +75,19 @@ Nhấn Ctrl+C để thoát chế độ xem log. Dùng `docker compose down` đ�
 
 Khi mã nguồn thay đổi, chạy lại quy trình khởi tạo từ bước build để image chứa mã mới. Có thể bỏ qua bước seed nếu không cần cập nhật dữ liệu mẫu.
 
+### Deploy bằng script
+
+Để chạy sau CloudFront cùng frontend S3, xem [hướng dẫn EC2 và CI/CD frontend](infra/README.md). Mặc định Compose chỉ mở API trên loopback.
+
+Trên máy chạy Docker, chuẩn bị `.env` như trên rồi chạy [deploy.sh](./deploy.sh) bằng Bash (Linux, macOS hoặc Git Bash/WSL trên Windows):
+
+```sh
+bash deploy.sh          # Build, chờ database, migrate, khởi động và kiểm tra health API
+bash deploy.sh --seed   # Thêm bước seed sau migration, dùng khi cần khởi tạo dữ liệu
+```
+
+Script triển khai mã nguồn hiện có trên máy, dừng khi một bước lỗi và chờ health check tối đa 120 giây cho mỗi service. Trước khi dùng `--seed` trên production, rà soát dữ liệu mẫu theo [mục 5](#seed). Script không tự rollback migration nếu bước sau thất bại.
+
 <a id="node"></a>
 ## 3. Chạy local bằng Node.js và PostgreSQL
 

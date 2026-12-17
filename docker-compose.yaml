@@ -28,7 +28,7 @@ services:
       PGPASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}
       FRONTEND_ORIGIN: ${FRONTEND_ORIGIN:-http://localhost:5173}
     ports:
-      - "127.0.0.1:3000:3000"
+      - "${API_BIND_ADDRESS:-127.0.0.1}:3000:3000"
     depends_on:
       db:
         condition: service_healthy
