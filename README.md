@@ -172,17 +172,40 @@ Compose mặc định dùng `production`, host `db` và database `eatclean`, nê
 <a id="seed"></a>
 ## 5. Áp dụng seed và tạo admin
 
-Chạy `npm run db:seed` sau migration. Trên database mới, [seed](./src/database/seed.ts) tạo 6 vai trò, 9 gói ăn, 4 tuần thực đơn với 60 mục, cùng công thức mẫu cho 8 món. Kiểm tra bằng SQL:
+Chạy `npm run db:seed` sau migration. Seed có thể chạy lặp lại và không ghi đè dữ liệu đã có. Trên database mới, [seed](./src/database/seed.ts) tạo 6 vai trò (`CUSTOMER`, `ADMIN`, `CSKH`, `WAREHOUSE`, `KITCHEN`, `PACKER`), 9 gói ăn, 8 món, 4 sản phẩm thêm, allergens, khu vực/phí giao hàng, cấu hình hệ thống, carrier mô phỏng và 4 tuần thực đơn với 60 món/ngày-bữa.
+
+**Lưu ý trước production:** tên, giá, dinh dưỡng, khu vực/phí giao và lịch món trong [catalog seed](./src/catalog/seed.ts) và [add-ons](./src/catalog/add-ons.ts) là dữ liệu khởi tạo mẫu; cần thay/xác nhận theo dữ liệu kinh doanh thật trước khi chạy. Ảnh, mô tả, tag và nhãn hiển thị của catalog cũng được lấy từ các file TypeScript này, không lưu trong bảng database. Seed không tạo user nhân viên, nhà cung cấp, lô tồn kho, đơn hàng hay dữ liệu khách hàng giả.
+
+Khi `NODE_ENV=production`, seed **không** thêm công thức định lượng mẫu và tạo thực đơn ở trạng thái nháp để tránh đưa thực đơn chưa được bếp duyệt lên catalog. Nhập công thức thật qua `PUT /api/admin/dishes/:id/recipe`, rà soát lịch món rồi công bố từng tuần qua `POST /api/admin/weekly-menus/:id/publish`.
+
+Ở development/test, seed vẫn tạo công thức mẫu cho 8 món và có thể công bố tuần đủ điều kiện như trước. Định lượng mẫu chỉ là fixture, phải được bếp xác nhận và không dùng cho mua hàng/tồn kho production.
+
+Kiểm tra sau khi seed:
 
 ```sql
 SELECT (SELECT COUNT(*) FROM roles) AS roles,
        (SELECT COUNT(*) FROM packages) AS packages,
+       (SELECT COUNT(*) FROM dishes) AS dishes,
+       (SELECT COUNT(*) FROM add_on_products) AS add_ons,
        (SELECT COUNT(*) FROM weekly_menus) AS weeks,
        (SELECT COUNT(*) FROM menu_items) AS items,
+       (SELECT COUNT(*) FROM weekly_menus WHERE published_at IS NOT NULL) AS published_weeks,
        (SELECT COUNT(DISTINCT dish_id) FROM recipe_items) AS dishes_with_recipes;
 ```
 
-Chạy lại cùng mốc ngày để bổ sung công thức thiếu mà không ghi đè công thức và thực đơn đã có. Seed bỏ qua món đã đổi tên. Nếu nguyên liệu trùng tên nhưng khác đơn vị kg, giao dịch seed sẽ rollback. Định lượng mẫu cần được bếp xác nhận trước khi dùng thực tế.
+Chạy lại cùng mốc ngày để bổ sung dữ liệu nền thiếu mà không ghi đè công thức và thực đơn đã có. Seed bỏ qua món đã đổi tên. Nếu nguyên liệu trùng tên nhưng khác đơn vị kg, giao dịch seed sẽ rollback.
+
+### Chạy trên production
+
+Backup database và kiểm tra host/database trước khi chạy. Build image/mã nguồn đúng phiên bản, áp dụng migration trước rồi mới seed. Với Docker Compose:
+
+```sh
+docker compose build api
+docker compose run --rm --no-deps api node dist/database/cli.js migrate
+docker compose run --rm --no-deps api node dist/database/cli.js seed
+```
+
+Compose đặt `NODE_ENV=production`, nên lệnh seed trên không tạo công thức mẫu hay tự công bố thực đơn. Không truyền `SEED_ADMIN_EMAIL`/`SEED_ADMIN_PASSWORD`; seed admin hiện chỉ cho phép trên database development/test đã cách ly. Sau khi xác minh số lượng và dữ liệu catalog bằng truy vấn trên, khởi động API bằng `docker compose up -d --wait api`. Chỉ công bố thực đơn sau khi đã nhập và kiểm tra công thức, bằng endpoint quản trị ở trên.
 
 ### Chọn ngày làm mốc
 

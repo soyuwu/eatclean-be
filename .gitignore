@@ -9,3 +9,4 @@ GOAL_2_DATABASE_REFACTOR.md
 docs/*
 !docs/API_CONTRACT.md
 scripts/*
+eatclean-key-pair.pem

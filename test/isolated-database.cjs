@@ -28,6 +28,24 @@ async function withIsolatedDatabase(run) {
     try {
       await source.runMigrations()
       const anchor = new Date()
+      const productionSeedRollback = new Error('production seed regression rollback')
+      const originalNodeEnv = process.env.NODE_ENV
+      process.env.NODE_ENV = 'production'
+      try {
+        await assert.rejects(source.transaction(async manager => {
+          const nested = { transaction: work => manager.transaction(work) }
+          await seed(nested, anchor)
+          assert.equal(await manager.count('roles'), 6)
+          assert.equal(await manager.count('packages'), 9)
+          assert.equal(await manager.count('recipe_items'), 0)
+          const menus = await manager.find('weekly_menus')
+          assert.equal(menus.length, 4)
+          assert.ok(menus.every(m => m.published_at === null))
+          throw productionSeedRollback
+        }), error => error === productionSeedRollback)
+      } finally {
+        process.env.NODE_ENV = originalNodeEnv
+      }
       await seed(source, anchor)
       const counts = () =>
         source.query(

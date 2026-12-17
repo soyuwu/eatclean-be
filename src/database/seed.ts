@@ -45,7 +45,14 @@ async function seedRecipes(manager: EntityManager) {
   }
 }
 
-export async function seed(source: DataSource, date: Date, admin?: { email: string; password: string }) {
+export async function seed(
+  source: DataSource,
+  date: Date,
+  admin?: { email: string; password: string },
+  options: { includeSampleRecipes?: boolean; publishMenus?: boolean } = {},
+) {
+  const includeSampleRecipes = options.includeSampleRecipes ?? (process.env.NODE_ENV !== 'production')
+  const publishMenus = options.publishMenus ?? (process.env.NODE_ENV !== 'production')
   await source.transaction(async (manager) => {
     await manager.query('SELECT pg_advisory_xact_lock(312, 2)')
     if (admin) {
@@ -86,7 +93,7 @@ export async function seed(source: DataSource, date: Date, admin?: { email: stri
         d.allergens.map((a) => ({ id: d.id + '-' + a.id, dish_id: d.id, allergen_id: a.id })),
       ),
     )
-    await seedRecipes(manager)
+    if (includeSampleRecipes) await seedRecipes(manager)
     await insert(
       manager,
       'add_on_products',
@@ -117,7 +124,10 @@ export async function seed(source: DataSource, date: Date, admin?: { email: stri
       // Leave published menus (including user edits) untouched on repeat initialization.
       if (await manager.countBy('weekly_menus', { id: menu.id })) continue
       const ready = menu.days.every((d) => d.items.every((i) => readyDishIds.has(i.dish.id)))
-      await insert(manager, 'weekly_menus', [{ ...menu, published_at: ready ? menu.published_at : null }])
+      await insert(manager, 'weekly_menus', [{
+        ...menu,
+        published_at: ready && publishMenus ? menu.published_at : null,
+      }])
       await insert(
         manager,
         'menu_items',

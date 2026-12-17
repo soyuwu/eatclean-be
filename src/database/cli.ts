@@ -21,7 +21,13 @@ async function main() {
       const email = process.env.SEED_ADMIN_EMAIL?.trim().toLowerCase()
       const password = process.env.SEED_ADMIN_PASSWORD
       if (Boolean(email) !== Boolean(password)) throw new Error('Supply both development admin credentials')
-      await seed(source, anchor, email && password ? { email, password } : undefined)
+      const isProduction = process.env.NODE_ENV === 'production'
+      await seed(
+        source,
+        anchor,
+        email && password ? { email, password } : undefined,
+        { includeSampleRecipes: !isProduction },
+      )
     } else throw new Error('Expected migrate, revert or seed')
     console.log(command, 'completed')
   } finally {
