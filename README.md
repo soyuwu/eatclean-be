@@ -249,6 +249,27 @@ Remove-Item Env:SEED_ADMIN_EMAIL, Env:SEED_ADMIN_PASSWORD
 
 Nếu email đã tồn tại, seed không đổi mật khẩu hoặc nâng quyền tài khoản đó.
 
+### Bootstrap admin đầu tiên trên production
+
+Sau khi đã chạy migration và seed để tạo các vai trò, có thể bootstrap đúng một admin production bằng lệnh riêng. Lệnh chỉ chạy khi `NODE_ENV=production`, tạo tài khoản `ACTIVE` với mật khẩu được hash, và từ chối nếu đã có admin hoặc email đã được dùng. Sau đó dùng `POST /api/admin/users` để tạo các tài khoản vai trò khác.
+
+Trên PowerShell, nhập mật khẩu bằng prompt ẩn rồi chuyển tạm qua biến môi trường cho container chạy một lần:
+
+```powershell
+$env:BOOTSTRAP_ADMIN_EMAIL = 'admin@example.com'
+$env:BOOTSTRAP_ADMIN_NAME = 'Production Admin'
+$securePassword = Read-Host 'Admin password' -AsSecureString
+$env:BOOTSTRAP_ADMIN_PASSWORD = ([System.Net.NetworkCredential]::new('', $securePassword)).Password
+try {
+  docker compose run --rm --no-deps -e BOOTSTRAP_ADMIN_EMAIL -e BOOTSTRAP_ADMIN_NAME -e BOOTSTRAP_ADMIN_PASSWORD api node dist/database/cli.js bootstrap-admin
+} finally {
+  Remove-Item Env:BOOTSTRAP_ADMIN_EMAIL, Env:BOOTSTRAP_ADMIN_NAME, Env:BOOTSTRAP_ADMIN_PASSWORD -ErrorAction SilentlyContinue
+  Remove-Variable securePassword -ErrorAction SilentlyContinue
+}
+```
+
+Chạy lệnh sau khi image đã được build từ phiên bản có lệnh bootstrap, và xác minh `.env` đang trỏ tới đúng production database. Không đặt mật khẩu trong `.env`, source code hoặc lệnh được lưu vào shell history. Lệnh bootstrap không thể chạy lại sau khi đã có tài khoản ADMIN.
+
 <a id="api"></a>
 ## 6. Kiểm tra API và kết nối frontend
 

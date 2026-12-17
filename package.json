@@ -15,6 +15,7 @@
     "test:integration": "node test/operations.cjs",
     "db:migrate": "node dist/database/cli.js migrate",
     "db:seed": "node dist/database/cli.js seed",
+    "db:bootstrap-admin": "node dist/database/cli.js bootstrap-admin",
     "db:revert": "node dist/database/cli.js revert"
   },
   "dependencies": {

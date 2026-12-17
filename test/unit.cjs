@@ -4,6 +4,7 @@ const { getMinSelectableDeliveryDate, buildFiveDaySchedule, toIsoDate } = requir
 const { CatalogService } = require('../dist/catalog/catalog.service')
 const { AccountService } = require('../dist/account/account.service')
 const { OrdersService } = require('../dist/orders/orders.service')
+const { bootstrapAdmin } = require('../dist/database/bootstrap-admin')
 
 function shipmentFixture() {
   const records = ['one', 'two'].map(id => ({
@@ -89,6 +90,39 @@ test('optional session reads return guest data while storage failures propagate'
   assert.equal(await accounts.readOptional('identity',undefined, () => 'private', 'guest'), 'guest')
   assert.equal(await accounts.readOptional('identity','wrong-format', () => 'private', 'guest'), 'guest')
   await assert.rejects(accounts.readOptional('identity','Bearer opaque', () => 'private', 'guest'), /storage unavailable/)
+})
+
+test('bootstrap creates one hashed admin and refuses to replace an existing admin', async () => {
+  const inserted = []
+  let admins = 0
+  const manager = {
+    query: async () => [],
+    findOneBy: async () => ({ id: 'admin', code: 'ADMIN' }),
+    countBy: async (_table, where) => where.role_id ? admins : 0,
+    insert: async (table, row) => {
+      inserted.push({ table, row })
+      if (table === 'users') admins++
+    },
+  }
+  const source = { transaction: work => work(manager) }
+  await bootstrapAdmin(source, {
+    email: '  ADMIN@example.com ',
+    name: ' First Admin ',
+    password: 'a-private-password',
+  })
+  assert.equal(inserted.length, 2)
+  assert.equal(inserted[0].row.email, 'admin@example.com')
+  assert.equal(inserted[0].row.role_id, 'admin')
+  assert.equal(inserted[0].row.full_name, 'First Admin')
+  assert.notEqual(inserted[0].row.password_hash, 'a-private-password')
+  assert.match(inserted[0].row.password_hash, /^[a-f0-9]{32}:[a-f0-9]{128}$/)
+  assert.equal(inserted[1].table, 'customer_profiles')
+  await assert.rejects(bootstrapAdmin(source, {
+    email: 'another@example.com',
+    name: 'Another Admin',
+    password: 'another-private-password',
+  }), /An admin account already exists/)
+  assert.equal(inserted.length, 2)
 })
 
 test('SePay payment code extraction supports bank memos, truncated code fallback and bigint bounds', () => {

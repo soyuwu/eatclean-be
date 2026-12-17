@@ -1,6 +1,7 @@
 import source from './data-source'
 import { requireIsolatedDatabase } from './isolation'
 import { seed } from './seed'
+import { bootstrapAdmin } from './bootstrap-admin'
 
 async function main() {
   const command = process.argv[2]
@@ -28,7 +29,16 @@ async function main() {
         email && password ? { email, password } : undefined,
         { includeSampleRecipes: !isProduction },
       )
-    } else throw new Error('Expected migrate, revert or seed')
+    } else if (command === 'bootstrap-admin') {
+      if (process.env.NODE_ENV !== 'production')
+        throw new Error('bootstrap-admin is only available when NODE_ENV=production')
+      const email = process.env.BOOTSTRAP_ADMIN_EMAIL?.trim().toLowerCase()
+      const name = process.env.BOOTSTRAP_ADMIN_NAME?.trim()
+      const password = process.env.BOOTSTRAP_ADMIN_PASSWORD
+      if (!email || !name || !password)
+        throw new Error('Supply BOOTSTRAP_ADMIN_EMAIL, BOOTSTRAP_ADMIN_NAME and BOOTSTRAP_ADMIN_PASSWORD')
+      await bootstrapAdmin(source, { email, name, password })
+    } else throw new Error('Expected migrate, revert, seed or bootstrap-admin')
     console.log(command, 'completed')
   } finally {
     await source.destroy()
