@@ -8,5 +8,7 @@ GOAL_2_DATABASE_REFACTOR.md
 .vscode/
 docs/*
 !docs/API_CONTRACT.md
+!docs/ARCHITECTURE.md
+!docs/eatclean-architecture.png
 scripts/*
 eatclean-key-pair.pem
