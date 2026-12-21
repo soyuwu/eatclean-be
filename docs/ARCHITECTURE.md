@@ -38,7 +38,7 @@ flowchart LR
 | Phân phối | Amazon CloudFront | HTTPS cho người dùng, phục vụ frontend từ S3 và định tuyến `/api/*` đến origin API |
 | Frontend origin | Amazon S3 private + Origin Access Control (OAC) | Lưu các file build; chỉ CloudFront được phép đọc object |
 | API origin | Amazon EC2 | Chạy container NestJS/Express và PostgreSQL qua Docker Compose |
-| Backend | Node.js 22, NestJS 11, TypeScript | Xác thực request, nghiệp vụ, phân quyền, tích hợp và truy cập dữ liệu |
+| Backend | Node.js 22.17.1, NestJS 11.2.12, TypeScript 5.9.3 | Xác thực request, nghiệp vụ, phân quyền, tích hợp và truy cập dữ liệu |
 | Cơ sở dữ liệu | PostgreSQL 17, TypeORM | Lưu dữ liệu quan hệ; schema được quản lý bằng migration |
 | Dịch vụ ngoài | SePay, SMTP | Nhận webhook thanh toán; gửi email đặt lại mật khẩu và xác nhận thanh toán khi được cấu hình |
 
@@ -103,9 +103,56 @@ Một số nhóm route chính gồm catalog, authentication/tài khoản, khảo
 - **SMTP:** gửi email đặt lại mật khẩu và email xác nhận thanh toán. SMTP không bắt buộc để API khởi động; tính khả dụng phụ thuộc cấu hình SMTP.
 - Mô phỏng thanh toán và hãng vận chuyển được điều khiển bằng `ENABLE_PAYMENT_SIMULATION` và `ENABLE_CARRIER_SIMULATION`; không nhầm endpoint mô phỏng với tích hợp thanh toán/giao vận thực.
 
-## 5. Mạng và bảo vệ kết nối
+## 5. Môi trường triển khai và công nghệ
 
-### Cấu hình mặc định được tài liệu hóa
+### 5.1. Môi trường triển khai và công nghệ
+
+#### 5.1.1. Môi trường triển khai
+
+| Hạng mục | Công nghệ/phiên bản | Vai trò và môi trường |
+| --- | --- | --- |
+| Frontend | React 19.3.1, TypeScript 6.0.3, Vite 8.4.0 | SPA được build trong GitHub Actions và phát hành thành file tĩnh |
+| Môi trường frontend và build | Node.js 26.13.1, npm 11.20.0; GitHub Actions `ubuntu-latest` | Dùng cho phát triển/build frontend; workflow kiểm tra kiểu dữ liệu, build và triển khai khi push lên nhánh `main` |
+| Backend | Node.js 22.17.1, npm 10.9.2, NestJS 11.2.12, TypeScript 5.9.3 | API chạy trong container Docker trên EC2 |
+| Image backend | `node:22.17.1-bookworm-slim` | Image build và runtime của API; tiến trình runtime chạy bằng user không phải root |
+| Cơ sở dữ liệu | PostgreSQL 17 (`postgres:17-alpine`) | Container riêng, dữ liệu lưu trên Docker named volume; cổng 5432 chỉ dùng trong mạng Compose |
+| Đóng gói và chạy dịch vụ | Docker Engine, Docker Compose v2 | Compose chạy API và PostgreSQL trên EC2; PostgreSQL có health check và volume bền vững |
+| Hạ tầng frontend | AWS S3 private, CloudFront và Origin Access Control (OAC) | S3 lưu bản build; CloudFront phân phối qua HTTPS và chuyển tiếp `/api/*` tới backend |
+| Hạ tầng backend | AWS VPC, public subnet và EC2 (Elastic IP theo sơ đồ triển khai) | EC2 chạy API và PostgreSQL bằng Docker Compose; database không mở trực tiếp ra Internet |
+| Triển khai frontend | GitHub Actions, GitHub OIDC, AWS IAM | Workflow nhận quyền AWS tạm thời, tải bản build lên S3 và invalidate CloudFront |
+| Dịch vụ tích hợp | SePay; SMTP tùy cấu hình | SePay gửi webhook thanh toán; SMTP dùng cho email nếu được cấu hình |
+
+Phiên bản frontend và backend trong bảng là phiên bản đã khóa tương ứng trong repository của từng ứng dụng. Phiên bản PostgreSQL được cố định ở major version 17 qua tag `postgres:17-alpine`; tag này không cố định minor/patch. Hệ điều hành EC2 không được cố định trong cấu hình triển khai. GitHub Actions dùng runner `ubuntu-latest`, nên image runner có thể được GitHub cập nhật.
+
+Luồng production: trình duyệt truy cập CloudFront qua HTTPS; CloudFront đọc SPA từ S3 private và định tuyến `/api/*` tới API trên EC2. Mặc định, kết nối CloudFront tới API dùng HTTP cổng 3000. Nginx trên EC2, HTTPS cổng 443 tới origin và chứng chỉ Let's Encrypt/Certbot là tùy chọn để mã hóa thêm kết nối này; chúng không nằm trong cấu hình mặc định.
+
+#### 5.1.2. Công nghệ sử dụng
+
+##### 5.1.2.1. Frontend
+
+- **Ngôn ngữ:** TypeScript 6.0.3.
+- **Framework giao diện:** React 19.3.1.
+- **Công cụ build và phát triển:** Vite 8.4.0; `@vitejs/plugin-react` 6.3.0.
+- **Router:** React Router 7.
+- **Thư viện giao diện và trạng thái:** Ant Design 5; TanStack Query 5.
+- **Môi trường chạy và build:** Node.js 26.13.1 và npm 11.20.0.
+- **Môi trường triển khai:** GitHub Actions trên runner `ubuntu-latest`; file build tĩnh được phát hành lên Amazon S3 private và phân phối qua Amazon CloudFront.
+- **Cấu hình production:** `VITE_API_BASE_URL=/api` và `VITE_USE_MOCK=false`.
+- **Xác thực triển khai:** GitHub Actions sử dụng GitHub OIDC để assume IAM role tạm thời, không lưu AWS access key dài hạn trong repository.
+
+##### 5.1.2.2. Backend
+
+- **Ngôn ngữ:** TypeScript 5.9.3.
+- **Runtime:** Node.js 22.17.1.
+- **Framework API:** NestJS 11.2.12 chạy trên nền Express.
+- **ORM và truy cập dữ liệu:** TypeORM 0.3.31 và PostgreSQL driver `pg`.
+- **Cơ sở dữ liệu:** PostgreSQL 17 chạy bằng image `postgres:17-alpine`.
+- **Đóng gói:** Docker multi-stage với image `node:22.17.1-bookworm-slim`; Docker Compose v2 quản lý container API và PostgreSQL.
+- **Môi trường triển khai:** AWS EC2 trong public subnet/AWS VPC; API phát chạy cổng 3000 và PostgreSQL chỉ giao tiếp trong mạng nội bộ của Docker Compose.
+- **Cấu hình production:** biến môi trường trong `.env`, timezone `Asia/Ho_Chi_Minh`, migration TypeORM chạy tường minh trước khi khởi động API.
+- **Dịch vụ tích hợp:** SePay cho webhook thanh toán và SMTP/Nodemailer cho email khi được cấu hình.
+
+### 5.2. Cấu hình mạng mặc định
 
 - Trình duyệt → CloudFront: HTTPS.
 - CloudFront → EC2: **HTTP cổng 3000**.
@@ -115,7 +162,7 @@ Một số nhóm route chính gồm catalog, authentication/tài khoản, khảo
 
 HTTPS giữa người dùng và CloudFront **không tự mã hóa đoạn CloudFront tới EC2**. Với cấu hình HTTP mặc định, không nên truyền dữ liệu production nhạy cảm trước khi bảo vệ origin.
 
-### Tùy chọn HTTPS tới origin
+### 5.3. Tùy chọn HTTPS tới origin
 
 Để mã hóa cả đoạn CloudFront → EC2, cấu hình Nginx trên EC2 với chứng chỉ hợp lệ cho hostname origin:
 
@@ -150,7 +197,7 @@ Template frontend không tạo EC2, PostgreSQL hoặc sửa Security Group. Các
 Backend deploy trên EC2 bằng [deploy.sh](../deploy.sh) và Docker Compose:
 
 1. Kiểm tra Docker/Compose, cấu hình `.env` và Compose manifest.
-2. Build image API nhiều stage từ Node.js 22; image runtime chỉ chứa dependencies production và `dist/`, chạy dưới user không phải root.
+2. Build image API nhiều stage từ Node.js 22.17.1; image runtime chỉ chứa dependencies production và `dist/`, chạy dưới user không phải root.
 3. Khởi động PostgreSQL và đợi health check.
 4. Chạy database migration một lần.
 5. Tùy chọn chạy seed khi truyền `--seed`.

@@ -33,7 +33,7 @@
     "typeorm": "^0.3.31"
   },
   "devDependencies": {
-    "@types/node": "^22.20.7",
+    "@types/node": "^22.20.8",
     "@types/nodemailer": "^8.0.2",
     "@types/pg": "^8.11.0",
     "typescript": "~5.9.3"
